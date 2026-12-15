@@ -67,4 +67,26 @@ Từ 4 file nguồn trên biên dịch thành **8 file `.so`** trong `benchmark_
 | **CFF — Precision / Recall / F1 mức Hàm** | P=80.0%, R=80.0%, F1=80.0% | **P=100.0%, R=80.0%, F1=88.9%** |
 | **Ca `hc_protocol_parser` (Clean)** | ❌ Báo nhầm (`in-degree = 6`) | ✅ **CLEAN** (`back_edges = 1`, `dom = 77.8%`) |
 | **Ca `hc_protocol_parser` (CFF Obf)** | ✅ `in-degree = 13` | ✅ **CONFIRMED** (`back_edges = 12`, `dom = 97.8%`) |
-| **Tổng độ chính xác toàn hệ thống (24 lượt)** | 91.7% (22/24) | **95.8% (23/24)** |
+| **Tổng độ chính xác mức file (24 lượt)** | 91.7% (22/24) | **95.8% (23/24)** |
+
+---
+
+## 5. Đối chiếu Tập hiệu chỉnh gốc vs Tập Held-out (Tránh overfitting)
+
+| Detector | Tập hiệu chỉnh gốc (6 files, 9 hàm) | Tập Held-out cuối cùng (8 files, 18 hàm mới) |
+| :--- | :--- | :--- |
+| **String Encryption** | File: P=100%, R=100% \| Hàm: P=100%, R=100% | File: P=100%, R=100% \| Hàm chuỗi: 4/4 (100% Recall; 1 hàm checksum `ldrb+eor` cùng file) |
+| **MBA** | File: P=100%, R=100% \| Hàm: P=100%, R=100% | File: P=66.7%, R=100%, F1=80.0% \| Hàm: **P=83.3%, R=100%, F1=90.9%** (1 FP: TEA) |
+| **CFF (Dominator)** | File: P=100%, R=100% \| Hàm: P=100%, R=66.7%, F1=80.0% | File: **P=100%, R=100%, F1=100%** \| Hàm: **P=100%, R=80.0%, F1=88.9%** (0 FP, 1 FN: `hc_tiny_gcd`) |
+
+---
+
+## 6. Giới hạn đánh giá & Hướng mở rộng
+
+1. **Cỡ mẫu còn nhỏ (tổng 27 hàm trên 14 file `.so`):**
+   Với 9 hàm thiết kế gốc và 18 hàm Held-out, sai lệch trên 1 file hoặc 1 hàm đã làm biến động chỉ số tới ~5%–12.5%. Do đó các số liệu `%` trên đây đóng vai trò kiểm chứng khái niệm (*proof-of-concept*) trong điều kiện có kiểm soát, chưa đủ cỡ mẫu thống kê để khẳng định độ chính xác đại diện cho toàn bộ ứng dụng Android thực tế.
+2. **Ngưỡng đang gắn với đặc trưng của O-MVLL:**
+   Toàn bộ ngưỡng (`Entropy > 5.5`, `MBA: total_insns >= 15 & logic_ratio >= 25%`, `CFF: blocks >= 10, back_edges >= 4, dom >= 80%`) mới chỉ được đo trên một obfuscator duy nhất là **O-MVLL v1.11.1** (`StringEncOptLocal`, `ArithmeticOpt(3)`, `ControlFlowFlatteningOpt(True)`). Khi chuyển sang obfuscator khác (như Hikari, Tigress, hoặc công cụ thương mại) hay mức làm rối khác (ví dụ `ArithmeticOpt(1)`, `StringEncOptGlobal`), các ngưỡng cố định này có thể không giữ nguyên hiệu lực và cần hiệu chỉnh lại.
+3. **Hướng mở rộng cho hàm nhỏ (`hc_tiny_gcd`, `cff_collatz_stepper`) & Lọc MBA không cần mã nguồn gốc:**
+   - Ngưỡng cố định `blocks >= 10` tất yếu sẽ bỏ sót các hàm nhỏ ít nhánh bị làm phẳng CFF. Một hướng cải tiến tiềm năng là **áp dụng ngưỡng thích ứng theo kích thước hàm kết hợp tín hiệu hành vi biến trạng thái** (như phát hiện cụm nạp hằng 32-bit ngẫu nhiên và cập nhật state bằng `eor` trước nhánh nhảy về Dispatcher), vì chỉ dựa vào tỷ lệ `%` CFG thuần túy vẫn khó tách hàm CFF siêu nhỏ khỏi vòng `while` đơn.
+   - Tích hợp tầng rút gọn biểu thức MBA + Z3 để tự kiểm chứng xem một hàm nghi ngờ (như TEA sạch) có rút gọn mạnh được không mà không cần biết trước C++ gốc.

@@ -28,22 +28,22 @@ Script chạy cả 3 module phân tích trên cùng 1 lần nạp `currentProgra
 
 ---
 
-## 3. Độ chính xác định lượng (Metrics)
+## 3. Độ chính xác định lượng (Tập hiệu chỉnh gốc: 6 file `.so`, 9 hàm)
 
-### 3.1. Độ chính xác ở mức File (Binary-level)
-- **String Encryption Detector:** **6 / 6 (100%)** — 0 FP, 0 FN.
-- **MBA Detector:** **6 / 6 (100%)** — 0 FP, 0 FN.
-- **CFF Detector:** **6 / 6 (100%)** — 0 FP, 0 FN.
-- **Toàn hệ thống (18 lượt phán quyết):** **18 / 18 (100%)**.
+> **Lưu ý phương pháp luận:** Bộ 6 file trong `benchmark_lab/output/` là **tập hiệu chỉnh (development set)** dùng để quan sát đặc trưng và chọn ngưỡng, do đó chỉ dùng để đánh giá độ khớp ban đầu và cần đối chiếu thêm với tập độc lập (`heldout_report.md`) để kiểm tra overfitting.
 
-### 3.2. Độ chính xác ở mức Hàm (Function-level trên nhóm Obfuscated)
-- **String Encryption:** 3 / 3 hàm (100%).
-- **MBA:** 3 / 3 hàm (100%).
-- **CFF:** 2 / 3 hàm (66.7%) — phát hiện `cff_state_machine` (`in-degree = 13`) và `cff_array_classifier` (`in-degree = 11`), bỏ sót `cff_collatz_stepper` (`in-degree = 3`).
-- **Tổng mức hàm:** **8 / 9 hàm obfuscated (88.9%)**, **0 / 9 False Positive** trên các hàm clean.
+### 3.1. Tách riêng Precision / Recall / F1 cho từng Detector
+
+| Detector | Mức File (6 files) | Mức Hàm (trên cặp Clean vs Obf tương ứng) |
+| :--- | :---: | :---: |
+| **String Encryption** | Acc=100.0% (6/6) \| **P=100.0%, R=100.0%, F1=100.0%** | TP=3/3, FP=0/3 \| **P=100.0%, R=100.0%, F1=100.0%** |
+| **MBA** | Acc=100.0% (6/6) \| **P=100.0%, R=100.0%, F1=100.0%** | TP=3/3, FP=0/3 \| **P=100.0%, R=100.0%, F1=100.0%** |
+| **CFF** | Acc=100.0% (6/6) \| **P=100.0%, R=100.0%, F1=100.0%** | TP=2/3, FP=0/3 \| **P=100.0%, R=66.7%, F1=80.0%** |
+
+* Chi tiết ca sót ở CFF mức hàm: `cff_collatz_stepper` (do ít nhánh nên không đạt ngưỡng dispatcher), còn lại `cff_state_machine` (`in-degree = 13`) và `cff_array_classifier` (`in-degree = 11`) đều được bắt chính xác. Không có dương tính giả (0/9 FP) trên các hàm sạch.
 
 ---
 
 ## 4. Learning Log Tuần 5
-- Việc chạy chéo cả 3 detector trên 6 file đối chứng chứng minh các ngưỡng đã chọn (`Entropy > 5.5`, `MBA >= 15 insns & >= 25%`, `CFF >= 10 blocks & in-degree >= 6`) **không gây nhiễu chéo** lẫn nhau (ví dụ: vòng lặp XOR của String Encryption không bị nhận nhầm thành MBA hay CFF).
+- Việc chạy chéo cả 3 detector trên 6 file đối chứng cho thấy các ngưỡng đang dùng không gây nhiễu chéo lẫn nhau trên tập thiết kế, nhưng cần tập kiểm thử độc lập (Held-out) với nhiều phong cách code hơn để tránh đánh giá quá lạc quan (overfitting).
 - Ghi nhận 1 điểm cần lưu ý cho giai đoạn sau: khi gộp cả 3 pass trên cùng 1 file (`config_all.py`), CFF có thể chia nhỏ các block của vòng lặp XOR hoặc khối MBA, cần kiểm chứng thêm khi chạy thực tế trên bản build gộp.

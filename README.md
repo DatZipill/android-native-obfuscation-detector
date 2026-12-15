@@ -40,14 +40,20 @@
 
 ---
 
-## 3. Kết quả thực nghiệm
+## 3. Kết quả thực nghiệm (Đối chiếu Tập hiệu chỉnh gốc vs Tập Held-out)
 
-* **Tập benchmark gốc (`benchmark_lab/output/`, 6 file `.so`, 9 hàm):**
-  * Độ chính xác mức file: **18/18 lượt phán quyết (100%)**, không nhiễu chéo giữa 3 detector.
-  * Độ chính xác mức hàm: **8/9 hàm làm rối** (bỏ sót hàm nhỏ `cff_collatz_stepper`), **0 False Positive** trên hàm sạch.
-* **Tập kiểm thử độc lập Held-out (`benchmark_lab/output_heldout/`, 8 file `.so`, 18 hàm mới đa dạng phong cách + Adversarial Clean):**
-  * Độ chính xác mức file: **23/24 (95.8%)** — **String Encryption 100% (8/8)**, **CFF 100% (8/8, 0 FP)**, **MBA 87.5% (7/8)**.
-  * Chỉ ra trung thực 2 giới hạn thực tế: False Positive của MBA thuần thống kê trên hàm mã hóa TEA sạch (`hc_clean_tea_rounds`) và False Negative của CFF trên hàm quá nhỏ (`hc_tiny_gcd`, 6 blocks).
+Để tránh đánh giá thiên lệch (*overfitting*) trên cùng tập dữ liệu dùng để chọn ngưỡng, hệ thống được đo tách biệt trên **Tập hiệu chỉnh gốc** (6 file `.so`, 9 hàm) và **Tập Held-out độc lập** (8 file `.so`, 18 hàm mới đa dạng phong cách + code sạch khó):
+
+| Detector | Tập hiệu chỉnh gốc (6 files, 9 hàm) | Tập Held-out độc lập (8 files, 18 hàm mới) |
+| :--- | :--- | :--- |
+| **String Encryption** | File: **P=100%, R=100%, F1=100%**<br>Hàm: P=100%, R=100%, F1=100% | File: **P=100%, R=100%, F1=100%**<br>Hàm chuỗi: 4/4 (100% Recall; 1 hàm checksum `ldrb+eor` cùng file) |
+| **MBA (Arithmetic)** | File: **P=100%, R=100%, F1=100%**<br>Hàm: P=100%, R=100%, F1=100% | File: P=66.7%, R=100%, F1=80.0%<br>Hàm: **P=83.3%, R=100%, F1=90.9%** (1 FP: `hc_clean_tea_rounds`) |
+| **CFF (Dominator)** | File: **P=100%, R=100%, F1=100%**<br>Hàm: P=100%, R=66.7%, F1=80.0% (sót `cff_collatz_stepper`) | File: **P=100%, R=100%, F1=100%** *(trước khi nâng cấp: 87.5%, 1 FP)*<br>Hàm: **P=100%, R=80.0%, F1=88.9%** (0 FP, sót `hc_tiny_gcd`) |
+
+### Giới hạn phạm vi & Hướng mở rộng
+* **Cỡ mẫu còn nhỏ (27 hàm tổng cộng trên 14 file `.so`):** Các chỉ số `%` mang tính kiểm chứng nguyên mẫu (*proof-of-concept*), chưa mang ý nghĩa thống kê đại diện cho toàn bộ ứng dụng Android ngoài thực tế.
+* **Phụ thuộc O-MVLL:** Các ngưỡng hiện tại (`Entropy > 5.5`, `MBA >= 15 insns & >= 25%`, `CFF >= 10 blks, back-edges >= 4, dom >= 80%`) mới được kiểm chứng trên **O-MVLL v1.11.1** (`StringEncOptLocal`, `ArithmeticOpt(3)`, `ControlFlowFlatteningOpt(True)`); chưa đảm bảo tổng quát trực tiếp sang obfuscator khác (Hikari, Tigress, hoặc công cụ thương mại) mà không hiệu chỉnh lại.
+* **Hướng mở rộng cho hàm nhỏ & lọc False Positive:** Ngưỡng cố định `blocks >= 10` bỏ sót hàm CFF ít nhánh (`cff_collatz_stepper`, `hc_tiny_gcd`). Hướng cải thiện tiềm năng là dùng ngưỡng thích ứng theo kích thước hàm kết hợp tín hiệu hành vi biến trạng thái, đồng thời tích hợp bước rút gọn + Z3 không cần mã nguồn gốc để tách biệt MBA với thuật toán mã hóa thật (như TEA).
 
 ---
 
