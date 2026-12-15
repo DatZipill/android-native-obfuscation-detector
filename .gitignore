@@ -1,0 +1,17 @@
+# Công cụ bên thứ 3 & file tạm O-MVLL (tránh đẩy file nhị phân > 50MB lên GitHub)
+OMVLL/
+omvll-logs/
+omvll-tmp/
+
+# Database nội bộ của Ghidra Project
+benchmark_lab/GhidraProject/
+
+# Kết quả scan JSON sinh ra khi chạy demo
+benchmark_lab/reports/scan_*.json
+
+# Python & môi trường ảo
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.DS_Store

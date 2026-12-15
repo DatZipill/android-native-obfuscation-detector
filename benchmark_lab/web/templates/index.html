@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>O-MVLL Obfuscation Detector — Dashboard</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --card-2: #162032;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --yellow: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .container { max-width: 1180px; margin: 0 auto; padding: 24px 20px 48px; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 12px; margin-bottom: 20px; border-bottom: 1px solid var(--border); padding-bottom: 16px;
+    }
+    h1 { margin: 0; font-size: 1.45rem; color: #f8fafc; }
+    .subtitle { margin: 2px 0 0; font-size: 0.9rem; color: var(--muted); }
+    .panel {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 10px; padding: 16px; margin-bottom: 18px;
+    }
+    .controls { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: space-between; }
+    .presets { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .btn {
+      background: #273549; color: var(--text); border: 1px solid var(--border);
+      padding: 7px 12px; border-radius: 7px; cursor: pointer; font-size: 0.85rem;
+      transition: all 0.15s ease;
+    }
+    .btn:hover { border-color: var(--accent); color: #fff; }
+    .btn.active { background: #0284c7; border-color: #38bdf8; color: #fff; font-weight: 600; }
+    .btn-primary { background: #0284c7; border-color: #38bdf8; color: #fff; font-weight: 600; }
+    .btn-primary:hover { background: #0369a1; }
+    .upload-box {
+      display: flex; gap: 8px; align-items: center;
+      background: var(--card-2); border: 1px dashed var(--border);
+      padding: 8px 12px; border-radius: 8px;
+    }
+    .upload-box.drag { border-color: var(--accent); background: #172554; }
+    .meta-bar {
+      display: flex; flex-wrap: wrap; gap: 18px; font-size: 0.88rem; color: var(--muted);
+      margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border);
+    }
+    .meta-bar strong { color: var(--text); }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-bottom: 18px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 10px; padding: 16px;
+    }
+    .card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+    .card-title { font-weight: 600; font-size: 0.98rem; }
+    .badge {
+      padding: 3px 9px; border-radius: 999px; font-size: 0.75rem; font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+    .badge-clean { background: rgba(34, 197, 94, 0.15); color: var(--green); border: 1px solid rgba(34, 197, 94, 0.35); }
+    .badge-suspicious { background: rgba(245, 158, 11, 0.15); color: var(--yellow); border: 1px solid rgba(245, 158, 11, 0.35); }
+    .badge-confirmed { background: rgba(239, 68, 68, 0.18); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.45); }
+    .card-metric { font-size: 1.55rem; font-weight: 700; margin: 4px 0; }
+    .card-desc { font-size: 0.84rem; color: var(--muted); }
+    .tabs { display: flex; gap: 8px; margin-bottom: 14px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+    .tab-btn {
+      background: transparent; color: var(--muted); border: 1px solid transparent;
+      padding: 7px 14px; border-radius: 7px; cursor: pointer; font-size: 0.9rem; font-weight: 600;
+    }
+    .tab-btn.active { background: var(--card-2); color: var(--accent); border-color: var(--border); }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; background: var(--card-2); }
+    code { background: #0b1220; padding: 2px 6px; border-radius: 4px; color: #7dd3fc; font-size: 0.84rem; }
+    .chart-wrap {
+      background: var(--card-2); border: 1px solid var(--border); border-radius: 8px;
+      padding: 12px; margin-bottom: 14px;
+    }
+    canvas { width: 100%; height: 220px; display: block; }
+    .bar-bg { width: 120px; height: 8px; background: #0f172a; border-radius: 4px; overflow: hidden; display: inline-block; vertical-align: middle; margin-right: 6px; }
+    .bar-fill { height: 100%; background: var(--accent); }
+    .bar-fill.danger { background: var(--red); }
+    .z3-box { margin-top: 16px; background: var(--card-2); border: 1px solid var(--border); border-radius: 8px; padding: 14px; }
+    .error-banner {
+      display: none; background: rgba(239, 68, 68, 0.16); border: 1px solid rgba(239, 68, 68, 0.5);
+      color: #fecaca; padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; font-size: 0.9rem;
+    }
+    .empty { color: var(--muted); font-style: italic; padding: 10px 0; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>O-MVLL Obfuscation Detector</h1>
+        <p class="subtitle">Phân tích tĩnh ELF64 ARM64: String Encryption • MBA • Control Flow Flattening + Z3 Verification</p>
+      </div>
+      <div>
+        <button id="btn-export" class="btn" disabled>Tải JSON kết quả</button>
+      </div>
+    </header>
+
+    <div id="error-box" class="error-banner"></div>
+
+    <section class="panel">
+      <div class="controls">
+        <div class="presets">
+          <span style="color: var(--muted); font-size: 0.86rem; margin-right: 4px;">Mẫu Benchmark:</span>
+          {% for b in benchmarks %}
+          <button class="btn preset-btn" data-name="{{ b.name }}">{{ b.name }}</button>
+          {% endfor %}
+        </div>
+        <div id="drop-zone" class="upload-box">
+          <input id="file-input" type="file" accept=".so" style="font-size: 0.83rem; max-width: 210px;" />
+          <button id="btn-upload" class="btn btn-primary">Quét file .so</button>
+        </div>
+      </div>
+      <div id="meta-bar" class="meta-bar" style="display: none;"></div>
+    </section>
+
+    <section class="cards">
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">1. String Encryption</span>
+          <span id="badge-str" class="badge badge-clean">—</span>
+        </div>
+        <div id="metric-str" class="card-metric">—</div>
+        <div id="desc-str" class="card-desc">Shannon Entropy (64B &gt; 5.5) + Loop-XOR</div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">2. MBA (Arithmetic)</span>
+          <span id="badge-mba" class="badge badge-clean">—</span>
+        </div>
+        <div id="metric-mba" class="card-metric">—</div>
+        <div id="desc-mba" class="card-desc">Basic Block &ge; 15 lệnh &amp; Logic &ge; 25%</div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">3. CFF (Flattening)</span>
+          <span id="badge-cff" class="badge badge-clean">—</span>
+        </div>
+        <div id="metric-cff" class="card-metric">—</div>
+        <div id="desc-cff" class="card-desc">Hàm &ge; 10 blocks &bull; Back-edges &ge; 4 &bull; Dom &ge; 80%</div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="tab-str">String Encryption &amp; Entropy</button>
+        <button class="tab-btn" data-tab="tab-mba">MBA &amp; Kiểm chứng Z3</button>
+        <button class="tab-btn" data-tab="tab-cff">CFF &amp; Dominator CFG</button>
+      </div>
+
+      <div id="tab-str" class="tab-pane active">
+        <div class="chart-wrap">
+          <div style="display:flex; justify-content:space-between; font-size:0.84rem; color:var(--muted); margin-bottom:6px;">
+            <span>Biểu đồ Shannon Entropy (Sliding Window 64B)</span>
+            <span style="color:#fca5a5;">— — Ngưỡng phát hiện: 5.5 bit/byte</span>
+          </div>
+          <canvas id="entropy-canvas" width="1060" height="220"></canvas>
+        </div>
+        <div id="str-tables"></div>
+      </div>
+
+      <div id="tab-mba" class="tab-pane">
+        <div id="mba-table"></div>
+        <div class="z3-box">
+          <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px;">
+            <div>
+              <strong>Kiểm chứng ngữ nghĩa MBA bằng Z3 SMT Solver (Tuần 6)</strong>
+              <div style="font-size:0.84rem; color:var(--muted);">
+                Lift trực tiếp 3 hàm trong <code>libbench_mba_obf.so</code>, rút gọn qua 6 tiên đề Z3 và chứng minh UNSAT trên 32-bit.
+              </div>
+            </div>
+            <button id="btn-z3" class="btn btn-primary">Chạy Kiểm Chứng Z3</button>
+          </div>
+          <div id="z3-output" style="margin-top:12px;"></div>
+        </div>
+      </div>
+
+      <div id="tab-cff" class="tab-pane">
+        <div id="cff-table"></div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    let currentResult = null;
+
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, ch => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
+      }[ch]));
+    }
+
+    function showError(msg) {
+      const box = document.getElementById("error-box");
+      if (!msg) { box.style.display = "none"; return; }
+      box.textContent = msg;
+      box.style.display = "block";
+    }
+
+    function setBadge(el, status) {
+      el.textContent = status;
+      el.className = "badge " + (
+        status === "CONFIRMED" ? "badge-confirmed" :
+        status === "SUSPICIOUS" ? "badge-suspicious" : "badge-clean"
+      );
+    }
+
+    function drawEntropyChart(series, threshold) {
+      const canvas = document.getElementById("entropy-canvas");
+      const ctx = canvas.getContext("2d");
+      const W = canvas.width, H = canvas.height;
+      ctx.clearRect(0, 0, W, H);
+
+      const padL = 42, padR = 16, padT = 16, padB = 26;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+
+      // Grid & Y-axis (0..8 bits)
+      ctx.strokeStyle = "#334155";
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = "12px monospace";
+      ctx.lineWidth = 1;
+      for (let yv = 0; yv <= 8; yv += 2) {
+        const y = padT + plotH - (yv / 8) * plotH;
+        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+        ctx.fillText(yv.toFixed(0), 12, y + 4);
+      }
+
+      // Threshold 5.5 dashed line
+      const ty = padT + plotH - (threshold / 8) * plotH;
+      ctx.save();
+      ctx.strokeStyle = "#ef4444";
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath(); ctx.moveTo(padL, ty); ctx.lineTo(W - padR, ty); ctx.stroke();
+      ctx.restore();
+
+      if (!series || series.length === 0) {
+        ctx.fillStyle = "#94a3b8";
+        ctx.fillText("Không có dữ liệu .rodata/.data để vẽ", padL + 20, padT + plotH / 2);
+        return;
+      }
+
+      // Data line
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      series.forEach((pt, idx) => {
+        const x = series.length === 1 ? padL + plotW / 2 : padL + (idx / (series.length - 1)) * plotW;
+        const y = padT + plotH - (Math.min(8, Math.max(0, pt.value)) / 8) * plotH;
+        if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+
+      // Highlight peaks > threshold
+      ctx.fillStyle = "#ef4444";
+      series.forEach((pt, idx) => {
+        if (pt.value > threshold) {
+          const x = series.length === 1 ? padL + plotW / 2 : padL + (idx / (series.length - 1)) * plotW;
+          const y = padT + plotH - (pt.value / 8) * plotH;
+          ctx.beginPath(); ctx.arc(x, y, 3.2, 0, Math.PI * 2); ctx.fill();
+        }
+      });
+
+      ctx.fillStyle = "#94a3b8";
+      ctx.fillText(series[0].offset, padL, H - 6);
+      ctx.fillText(series[series.length - 1].offset, W - padR - 60, H - 6);
+    }
+
+    function renderResult(data) {
+      currentResult = data;
+      document.getElementById("btn-export").disabled = false;
+      showError("");
+
+      // Meta bar
+      const meta = document.getElementById("meta-bar");
+      meta.style.display = "flex";
+      meta.innerHTML = `
+        <span>File: <strong>${esc(data.meta.filename)}</strong></span>
+        <span>Kích thước: <strong>${(data.meta.size_bytes / 1024).toFixed(1)} KB</strong></span>
+        <span>Số hàm phân tích: <strong>${data.meta.function_count}</strong></span>
+        <span>Thời gian quét: <strong>${data.meta.scan_time_ms} ms</strong></span>
+      `;
+
+      // Summary cards
+      setBadge(document.getElementById("badge-str"), data.string.status);
+      document.getElementById("metric-str").textContent = `${data.string.max_entropy_64b} bit/B`;
+      document.getElementById("desc-str").textContent =
+        `Entropy > 5.5: ${data.string.entropy_signal ? "CÓ" : "KHÔNG"} • Loop-XOR: ${data.string.functions.length} hàm`;
+
+      setBadge(document.getElementById("badge-mba"), data.mba.status);
+      document.getElementById("metric-mba").textContent = `${data.mba.functions.length} hàm`;
+      document.getElementById("desc-mba").textContent =
+        `Ngưỡng: Block >= ${data.mba.min_block_insns} lệnh & Logic >= ${data.mba.ratio_threshold_pct}%`;
+
+      setBadge(document.getElementById("badge-cff"), data.cff.status);
+      document.getElementById("metric-cff").textContent = `${data.cff.functions.length} hàm`;
+      document.getElementById("desc-cff").textContent =
+        `Ngưỡng: Blocks >= ${data.cff.min_func_blocks} • Back-edges >= ${data.cff.min_back_edges} • Dom >= ${data.cff.min_dom_ratio_pct}%`;
+
+      // Tab 1: String
+      drawEntropyChart(data.string.entropy_series, data.string.threshold);
+      const secRows = data.string.sections.map(s => `
+        <tr>
+          <td><code>${esc(s.section)}</code></td>
+          <td>${s.size} bytes</td>
+          <td>${s.avg_entropy}</td>
+          <td><strong>${s.max_entropy}</strong></td>
+        </tr>`).join("");
+      const xorRows = data.string.functions.map(f => `
+        <tr>
+          <td><code>${esc(f.function)}</code></td>
+          <td><code>${esc(f.loop_start)}</code></td>
+          <td><code>${esc(f.branch_addr)}</code></td>
+        </tr>`).join("");
+      document.getElementById("str-tables").innerHTML = `
+        <h4 style="margin:8px 0 4px;">Phân vùng dữ liệu</h4>
+        <table><thead><tr><th>Section</th><th>Kích thước</th><th>Entropy TB</th><th>Max Entropy (64B)</th></tr></thead>
+        <tbody>${secRows || '<tr><td colspan="4" class="empty">Không có section dữ liệu</td></tr>'}</tbody></table>
+        <h4 style="margin:16px 0 4px;">Hàm chứa Loop-XOR giải mã chuỗi (${data.string.functions.length})</h4>
+        <table><thead><tr><th>Hàm</th><th>Địa chỉ đầu vòng lặp</th><th>Lệnh nhảy ngược</th></tr></thead>
+        <tbody>${xorRows || '<tr><td colspan="3" class="empty">Không phát hiện hàm Loop-XOR</td></tr>'}</tbody></table>
+      `;
+
+      // Tab 2: MBA
+      const mbaRows = data.mba.all_functions.map(f => `
+        <tr>
+          <td><code>${esc(f.function)}</code></td>
+          <td><code>${esc(f.block_addr)}</code></td>
+          <td>${f.logic_insns} / ${f.total_insns}</td>
+          <td>
+            <div class="bar-bg"><div class="bar-fill ${f.flagged ? 'danger' : ''}" style="width:${Math.min(100, f.ratio_pct)}%"></div></div>
+            <strong>${f.ratio_pct}%</strong>
+          </td>
+          <td><span class="badge ${f.flagged ? 'badge-confirmed' : 'badge-clean'}">${f.flagged ? 'MBA' : 'CLEAN'}</span></td>
+        </tr>`).join("");
+      document.getElementById("mba-table").innerHTML = `
+        <table><thead><tr><th>Hàm</th><th>Block tiêu biểu</th><th>Lệnh logic / Tổng</th><th>Tỷ lệ logic</th><th>Trạng thái</th></tr></thead>
+        <tbody>${mbaRows || '<tr><td colspan="5" class="empty">Không có hàm nào</td></tr>'}</tbody></table>
+      `;
+
+      // Tab 3: CFF
+      const cffRows = data.cff.all_functions.map(f => `
+        <tr>
+          <td><code>${esc(f.function)}</code></td>
+          <td>${f.total_blocks}</td>
+          <td><code>${esc(f.dispatcher_addr)}</code></td>
+          <td>
+            <div class="bar-bg"><div class="bar-fill ${f.flagged ? 'danger' : ''}" style="width:${Math.min(100, f.back_edges * 7)}%"></div></div>
+            <strong>${f.back_edges}</strong> <span style="color:var(--muted); font-size:0.8rem;">(in=${f.max_in_degree})</span>
+          </td>
+          <td><strong>${f.dom_ratio_pct}%</strong> (${f.dom_subtree}/${f.total_blocks})</td>
+          <td><span class="badge ${f.flagged ? 'badge-confirmed' : 'badge-clean'}">${f.flagged ? 'CFF' : 'CLEAN'}</span></td>
+        </tr>`).join("");
+      document.getElementById("cff-table").innerHTML = `
+        <table><thead><tr><th>Hàm</th><th>Blocks</th><th>Dispatcher ứng viên</th><th>Back-edges</th><th>Dom Subtree</th><th>Trạng thái</th></tr></thead>
+        <tbody>${cffRows || '<tr><td colspan="6" class="empty">Không có hàm nào</td></tr>'}</tbody></table>
+      `;
+    }
+
+    async function scanPreset(name) {
+      document.querySelectorAll(".preset-btn").forEach(b => b.classList.toggle("active", b.dataset.name === name));
+      try {
+        const res = await fetch("/api/scan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ preset: name }),
+        });
+        const data = await res.json();
+        if (!res.ok) return showError(data.error || "Quét thất bại.");
+        renderResult(data);
+      } catch (e) {
+        showError("Không kết nối được server: " + e.message);
+      }
+    }
+
+    async function uploadAndScan(file) {
+      if (!file) return;
+      document.querySelectorAll(".preset-btn").forEach(b => b.classList.remove("active"));
+      const form = new FormData();
+      form.append("file", file);
+      try {
+        const res = await fetch("/api/scan", { method: "POST", body: form });
+        const data = await res.json();
+        if (!res.ok) return showError(data.error || "Upload thất bại.");
+        renderResult(data);
+      } catch (e) {
+        showError("Lỗi upload: " + e.message);
+      }
+    }
+
+    document.querySelectorAll(".preset-btn").forEach(btn => {
+      btn.addEventListener("click", () => scanPreset(btn.dataset.name));
+    });
+
+    document.getElementById("btn-upload").addEventListener("click", () => {
+      const f = document.getElementById("file-input").files[0];
+      if (!f) return showError("Vui lòng chọn một file .so trước.");
+      uploadAndScan(f);
+    });
+
+    const dz = document.getElementById("drop-zone");
+    dz.addEventListener("dragover", e => { e.preventDefault(); dz.classList.add("drag"); });
+    dz.addEventListener("dragleave", () => dz.classList.remove("drag"));
+    dz.addEventListener("drop", e => {
+      e.preventDefault(); dz.classList.remove("drag");
+      if (e.dataTransfer.files[0]) uploadAndScan(e.dataTransfer.files[0]);
+    });
+
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+        document.querySelectorAll(".tab-pane").forEach(p => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById(btn.dataset.tab).classList.add("active");
+      });
+    });
+
+    document.getElementById("btn-export").addEventListener("click", () => {
+      if (!currentResult) return;
+      const blob = new Blob([JSON.stringify(currentResult, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `scan_${currentResult.meta.filename}.json`;
+      a.click();
+    });
+
+    document.getElementById("btn-z3").addEventListener("click", async () => {
+      const out = document.getElementById("z3-output");
+      out.innerHTML = '<span style="color:var(--accent);">Đang chạy Z3 Solver (32-bit)...</span>';
+      try {
+        const res = await fetch("/api/verify-z3", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) { out.innerHTML = `<span style="color:var(--red);">${esc(data.error)}</span>`; return; }
+        const rows = data.results.map(r => `
+          <tr>
+            <td><code>${esc(r.function)}</code></td>
+            <td>${r.insns}</td>
+            <td><code>${esc(r.orig_expr)}</code></td>
+            <td><span class="badge ${r.proved ? 'badge-clean' : 'badge-confirmed'}">${esc(r.z3_result)}</span></td>
+            <td>${r.time_ms} ms</td>
+          </tr>`).join("");
+        out.innerHTML = `
+          <div style="font-size:0.83rem; color:var(--muted); margin-bottom:6px;">Backend: <code>${esc(data.backend)}</code></div>
+          <table><thead><tr><th>Hàm</th><th>Số lệnh ARM64</th><th>Công thức C++ gốc</th><th>Kết quả Z3</th><th>Thời gian</th></tr></thead>
+          <tbody>${rows}</tbody></table>
+          <div style="margin-top:10px; font-size:0.86rem;">
+            <strong>Test phản chứng:</strong> ${esc(data.mutation_test.description)} →
+            <span class="badge ${data.mutation_test.detected ? 'badge-clean' : 'badge-confirmed'}">
+              SAT (${esc(data.mutation_test.counter_example || "N/A")})
+            </span>
+          </div>
+        `;
+      } catch (e) {
+        out.innerHTML = `<span style="color:var(--red);">Lỗi: ${esc(e.message)}</span>`;
+      }
+    });
+
+    // Tự động quét file đầu tiên khi mở trang
+    const firstPreset = document.querySelector(".preset-btn");
+    if (firstPreset) scanPreset(firstPreset.dataset.name);
+  </script>
+</body>
+</html>
