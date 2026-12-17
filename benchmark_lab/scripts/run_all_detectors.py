@@ -5,6 +5,7 @@
 import json
 import math
 import os
+import sys
 from collections import Counter
 import jpype.types as J
 from ghidra.program.model.block import BasicBlockModel
@@ -19,7 +20,6 @@ TARGET_SECTIONS = [".rodata", ".data", ".data.rel.ro"]
 LOGIC_MNEMONICS = {
     "and", "ands", "orr", "orn", "eor", "eon", "bic", "bics", "mvn", "tst",
     "lsl", "lsr", "asr", "ror",
-    "or", "xor", "not", "test", "shl", "shr", "sal", "sar", "rol",
 }
 MBA_MIN_BLOCK_INSNS = 15
 MBA_LOGIC_RATIO = 0.25
@@ -38,13 +38,15 @@ def calculate_entropy(data: bytes) -> float:
 
 
 def detect_string_encryption():
-    """Detector 1: Shannon Entropy (64B sliding window) + Loop-XOR pattern."""
+    """Detector 1: Shannon Entropy (64B sliding window) + Loop-XOR + XREF tới vùng entropy cao."""
     mem = currentProgram.getMemory()
     max_entropy = 0.0
+    high_ent_ranges = []
 
     for block in mem.getBlocks():
         if block.getName() in TARGET_SECTIONS and block.getSize() > 0:
             size = block.getSize()
+            base_off = block.getStart().getOffset()
             buf = J.JByte[size]
             block.getBytes(block.getStart(), buf)
             raw = bytes([x & 0xFF for x in buf])
@@ -54,20 +56,35 @@ def detect_string_encryption():
                     ent = calculate_entropy(raw[i : i + ENTROPY_WINDOW_SIZE])
                     if ent > max_entropy:
                         max_entropy = ent
+                    if ent > ENTROPY_THRESHOLD:
+                        high_ent_ranges.append((base_off + i, base_off + i + ENTROPY_WINDOW_SIZE))
             else:
-                max_entropy = max(max_entropy, calculate_entropy(raw))
+                ent = calculate_entropy(raw)
+                max_entropy = max(max_entropy, ent)
+                if ent > ENTROPY_THRESHOLD:
+                    high_ent_ranges.append((base_off, base_off + len(raw)))
 
     sig_entropy = max_entropy > ENTROPY_THRESHOLD
+
+    def _in_high_entropy(addr_off: int) -> bool:
+        return any(lo <= addr_off < hi for lo, hi in high_ent_ranges)
 
     fm = currentProgram.getFunctionManager()
     listing = currentProgram.getListing()
     loop_xor_funcs = []
+    xref_matched_funcs = []
 
     for func in fm.getFunctions(True):
         if func.isThunk() or func.isExternal():
             continue
         has_loop_xor = False
+        has_high_xref = False
         for ins in listing.getInstructions(func.getBody(), True):
+            for ref in ins.getReferencesFrom():
+                if not ref.getReferenceType().isCall() and _in_high_entropy(ref.getToAddress().getOffset()):
+                    has_high_xref = True
+            if has_loop_xor:
+                continue
             flows = ins.getFlows()
             if not flows:
                 continue
@@ -87,13 +104,15 @@ def detect_string_encryption():
                     if has_xor and has_byte_op:
                         has_loop_xor = True
                         break
-            if has_loop_xor:
-                break
         if has_loop_xor:
-            loop_xor_funcs.append(func.getName())
+            fn_name = func.getName()
+            loop_xor_funcs.append(fn_name)
+            if has_high_xref:
+                xref_matched_funcs.append(fn_name)
 
     sig_loop = len(loop_xor_funcs) > 0
-    if sig_entropy and sig_loop:
+    sig_xref = len(xref_matched_funcs) > 0
+    if sig_entropy and sig_xref:
         status = "CONFIRMED"
     elif sig_entropy or sig_loop:
         status = "SUSPICIOUS"
@@ -102,11 +121,13 @@ def detect_string_encryption():
 
     return {
         "status": status,
-        "detected": sig_entropy and sig_loop,
+        "detected": sig_entropy and sig_xref,
         "max_entropy_64b": round(max_entropy, 4),
         "entropy_signal": sig_entropy,
         "loop_xor_signal": sig_loop,
-        "functions": loop_xor_funcs,
+        "xref_signal": sig_xref,
+        "functions": xref_matched_funcs,
+        "loop_xor_functions": loop_xor_funcs,
     }
 
 
@@ -287,13 +308,31 @@ def main():
     print(json.dumps(report, indent=2, ensure_ascii=False))
     print("=" * 70 + "\n")
 
-    # Lưu file JSON cạnh thư mục reports nếu tồn tại
-    out_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "reports")
-    if os.path.isdir(out_dir):
-        json_path = os.path.join(out_dir, f"scan_{prog_name}.json")
+    # Ghi kết quả JSON ra tham số dòng lệnh getScriptArgs()[0] / sys.argv[1] (khi chạy headless),
+    # hoặc fallback về benchmark_lab/reports/scan_<prog_name>.json khi chạy từ GUI.
+    script_args = []
+    try:
+        script_args = list(getScriptArgs())
+    except NameError:
+        pass
+    if not script_args and len(sys.argv) > 1:
+        script_args = sys.argv[1:]
+
+    if script_args and script_args[0]:
+        json_path = script_args[0]
+        parent = os.path.dirname(os.path.abspath(json_path))
+        if parent and not os.path.isdir(parent):
+            os.makedirs(parent)
         with open(json_path, "w", encoding="utf-8") as f:
             json.dump(report, f, indent=2, ensure_ascii=False)
         print(f"[*] Đã lưu báo cáo JSON tại: {json_path}")
+    else:
+        out_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "reports")
+        if os.path.isdir(out_dir):
+            json_path = os.path.join(out_dir, f"scan_{prog_name}.json")
+            with open(json_path, "w", encoding="utf-8") as f:
+                json.dump(report, f, indent=2, ensure_ascii=False)
+            print(f"[*] Đã lưu báo cáo JSON tại: {json_path}")
 
 
 main()

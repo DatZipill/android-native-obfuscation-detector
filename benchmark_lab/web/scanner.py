@@ -5,7 +5,7 @@ Sử dụng thuần Python + Capstone (không phụ thuộc JVM Ghidra) để qu
 trên cùng bộ ngưỡng với các script PyGhidra (detect_string.py, detect_mba.py, detect_cff.py):
 - String Encryption: Shannon Entropy (cửa sổ trượt 64B > 5.5) + Pattern Loop-XOR
 - MBA: Basic Block >= 15 lệnh & tỷ lệ lệnh logic/bitwise/shift >= 25%
-- CFF: Hàm >= 10 Basic Block & có block Dispatcher đạt in-degree >= 6
+- CFF: Hàm >= 10 Basic Block, >= 4 Back-edge & Dom Subtree >= 80% (Dominator Tree)
 """
 
 import math
@@ -16,7 +16,7 @@ import time
 from collections import Counter
 
 from capstone import CS_ARCH_ARM64, CS_MODE_ARM, Cs
-from capstone.arm64 import ARM64_OP_IMM
+from capstone.arm64 import ARM64_OP_IMM, ARM64_OP_MEM, ARM64_OP_REG
 
 # Cho phép import verify_mba_z3.py từ thư mục scripts để tái sử dụng bộ Z3
 SCRIPTS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "scripts"))
@@ -129,20 +129,60 @@ def _disassemble_functions(functions: list) -> list:
     disassembled = []
     for name, vaddr, code in functions:
         insns = []
+        pages = {}
+        data_refs = set()
         for ins in md.disasm(code, vaddr):
+            mnem = ins.mnemonic.lower()
+            ops = ins.operands
             target = None
-            for op in ins.operands:
-                if op.type == ARM64_OP_IMM and _is_branch(ins.mnemonic.lower()):
-                    target = op.imm
-                    break
+            # Địa chỉ đích của lệnh nhánh ARM64 (b/b.cc/cbz/cbnz/tbz/tbnz) luôn nằm ở toán hạng cuối
+            if _is_branch(mnem) and ops and ops[-1].type == ARM64_OP_IMM:
+                target = ops[-1].imm
+
+            # Truy vết tham chiếu dữ liệu ARM64 (adr, adrp + add/ldr)
+            if mnem == "adrp" and len(ops) == 2 and ops[0].type == ARM64_OP_REG and ops[1].type == ARM64_OP_IMM:
+                pages[ins.reg_name(ops[0].reg).lower()] = ops[1].imm
+            elif mnem == "adr" and len(ops) == 2 and ops[0].type == ARM64_OP_REG and ops[1].type == ARM64_OP_IMM:
+                dst = ins.reg_name(ops[0].reg).lower()
+                pages[dst] = ops[1].imm
+                data_refs.add(ops[1].imm)
+            elif mnem == "add" and len(ops) >= 3 and ops[0].type == ARM64_OP_REG:
+                dst = ins.reg_name(ops[0].reg).lower()
+                if ops[1].type == ARM64_OP_REG and ops[2].type == ARM64_OP_IMM:
+                    src = ins.reg_name(ops[1].reg).lower()
+                    if src in pages:
+                        addr = pages[src] + ops[2].imm
+                        data_refs.add(addr)
+                        pages[dst] = addr
+                    else:
+                        pages.pop(dst, None)
+                else:
+                    pages.pop(dst, None)
+            elif mnem.startswith("ldr") and len(ops) >= 2 and ops[1].type == ARM64_OP_MEM:
+                base = ins.reg_name(ops[1].mem.base).lower() if ops[1].mem.base else ""
+                if base in pages:
+                    data_refs.add(pages[base] + ops[1].mem.disp)
+                if ops[0].type == ARM64_OP_REG:
+                    pages.pop(ins.reg_name(ops[0].reg).lower(), None)
+            elif mnem in ("bl", "blr"):
+                for r in [f"x{i}" for i in range(19)]:
+                    pages.pop(r, None)
+            elif ops and ops[0].type == ARM64_OP_REG and not _is_branch(mnem) and not mnem.startswith("st"):
+                pages.pop(ins.reg_name(ops[0].reg).lower(), None)
+
             insns.append({
                 "addr": ins.address,
-                "mnem": ins.mnemonic.lower(),
+                "mnem": mnem,
                 "op_str": ins.op_str,
                 "target": target,
             })
         if insns:
-            disassembled.append({"name": name, "vaddr": vaddr, "insns": insns})
+            disassembled.append({
+                "name": name,
+                "vaddr": vaddr,
+                "insns": insns,
+                "data_refs": sorted(data_refs),
+            })
     return disassembled
 
 
@@ -150,6 +190,7 @@ def _scan_string_encryption(data_sections: list, dis_funcs: list) -> dict:
     max_entropy = 0.0
     section_stats = []
     entropy_series = []
+    high_ent_ranges = []
 
     for sec_name, vaddr, raw in data_sections:
         avg_ent = calculate_entropy(raw)
@@ -159,6 +200,8 @@ def _scan_string_encryption(data_sections: list, dis_funcs: list) -> dict:
                 ent = calculate_entropy(raw[i : i + ENTROPY_WINDOW])
                 if ent > sec_max:
                     sec_max = ent
+                if ent > ENTROPY_THRESHOLD:
+                    high_ent_ranges.append((vaddr + i, vaddr + i + ENTROPY_WINDOW))
                 entropy_series.append({
                     "section": sec_name,
                     "offset": f"0x{vaddr + i:x}",
@@ -166,6 +209,8 @@ def _scan_string_encryption(data_sections: list, dis_funcs: list) -> dict:
                 })
         else:
             sec_max = avg_ent
+            if sec_max > ENTROPY_THRESHOLD and len(raw) > 0:
+                high_ent_ranges.append((vaddr, vaddr + len(raw)))
             entropy_series.append({
                 "section": sec_name,
                 "offset": f"0x{vaddr:x}",
@@ -188,7 +233,11 @@ def _scan_string_encryption(data_sections: list, dis_funcs: list) -> dict:
 
     sig_entropy = max_entropy > ENTROPY_THRESHOLD
 
+    def _in_high_entropy(addr: int) -> bool:
+        return any(lo <= addr < hi for lo, hi in high_ent_ranges)
+
     loop_xor_funcs = []
+    xref_matched_funcs = []
     for func in dis_funcs:
         insns = func["insns"]
         for ins in insns:
@@ -198,15 +247,21 @@ def _scan_string_encryption(data_sections: list, dis_funcs: list) -> dict:
                 has_xor = any("eor" in x["mnem"] or "xor" in x["mnem"] for x in body)
                 has_byte = any("ldrb" in x["mnem"] or "strb" in x["mnem"] for x in body)
                 if has_xor and has_byte:
-                    loop_xor_funcs.append({
+                    hi_refs = [f"0x{r:x}" for r in func.get("data_refs", []) if _in_high_entropy(r)]
+                    entry = {
                         "function": func["name"],
                         "loop_start": f"0x{t:x}",
                         "branch_addr": f"0x{ins['addr']:x}",
-                    })
+                        "xref_targets": hi_refs[:5],
+                    }
+                    loop_xor_funcs.append(entry)
+                    if hi_refs:
+                        xref_matched_funcs.append(entry)
                     break
 
     sig_loop = len(loop_xor_funcs) > 0
-    if sig_entropy and sig_loop:
+    sig_xref = len(xref_matched_funcs) > 0
+    if sig_entropy and sig_xref:
         status = "CONFIRMED"
     elif sig_entropy or sig_loop:
         status = "SUSPICIOUS"
@@ -215,14 +270,16 @@ def _scan_string_encryption(data_sections: list, dis_funcs: list) -> dict:
 
     return {
         "status": status,
-        "detected": sig_entropy and sig_loop,
+        "detected": sig_entropy and sig_xref,
         "entropy_signal": sig_entropy,
         "loop_xor_signal": sig_loop,
+        "xref_signal": sig_xref,
         "max_entropy_64b": round(max_entropy, 4),
         "threshold": ENTROPY_THRESHOLD,
         "sections": section_stats,
         "entropy_series": entropy_series,
-        "functions": loop_xor_funcs,
+        "functions": xref_matched_funcs,
+        "loop_xor_functions": loop_xor_funcs,
     }
 
 

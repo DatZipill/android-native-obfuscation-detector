@@ -132,6 +132,41 @@
       <div id="meta-bar" class="meta-bar" style="display: none;"></div>
     </section>
 
+    <section class="panel">
+      <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; margin-bottom:10px;">
+        <div>
+          <strong style="font-size:0.98rem;">Quét hàng loạt từ APK hoặc Thư mục Project Android (<code>arm64-v8a</code>)</strong>
+          <div style="font-size:0.83rem; color:var(--muted);">
+            Tự động trích xuất <code>.so</code>, lọc thư viện bên thứ 3 (Whitelist) và xuất bảng kết quả theo từng file.
+          </div>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
+          <select id="apk-mode" class="btn" style="padding:6px 10px;">
+            <option value="fast">Fast Mode (Capstone - &lt; 2s)</option>
+            <option value="ghidra">Ghidra Headless (analyzeHeadless)</option>
+          </select>
+          <label style="font-size:0.84rem; color:var(--muted); display:flex; align-items:center; gap:5px; cursor:pointer;">
+            <input id="apk-whitelist" type="checkbox" checked /> Lọc Whitelist
+          </label>
+        </div>
+      </div>
+
+      <div style="display:flex; flex-wrap:wrap; gap:12px; align-items:center;">
+        <div class="upload-box">
+          <input id="apk-input" type="file" accept=".apk" style="font-size:0.83rem; max-width:220px;" />
+          <button id="btn-scan-apk" class="btn btn-primary">Quét APK</button>
+        </div>
+        <div class="upload-box" style="flex:1; min-width:260px;">
+          <input id="project-dir-input" type="text" placeholder="/đường/dẫn/tới/AndroidProject (đã build sẵn)"
+                 style="flex:1; background:transparent; border:none; color:var(--text); font-size:0.84rem; outline:none;" />
+          <button id="btn-scan-dir" class="btn">Quét Project</button>
+        </div>
+      </div>
+
+      <div id="apk-status" style="display:none; margin-top:10px; font-size:0.88rem; color:var(--accent);"></div>
+      <div id="apk-results-wrap" style="display:none; margin-top:12px;"></div>
+    </section>
+
     <section class="cards">
       <div class="card">
         <div class="card-head">
@@ -301,8 +336,9 @@
       // Summary cards
       setBadge(document.getElementById("badge-str"), data.string.status);
       document.getElementById("metric-str").textContent = `${data.string.max_entropy_64b} bit/B`;
+      const loopXorTotal = (data.string.loop_xor_functions || data.string.functions).length;
       document.getElementById("desc-str").textContent =
-        `Entropy > 5.5: ${data.string.entropy_signal ? "CÓ" : "KHÔNG"} • Loop-XOR: ${data.string.functions.length} hàm`;
+        `Entropy > 5.5: ${data.string.entropy_signal ? "CÓ" : "KHÔNG"} • Loop-XOR: ${loopXorTotal} • XREF: ${data.string.functions.length} hàm`;
 
       setBadge(document.getElementById("badge-mba"), data.mba.status);
       document.getElementById("metric-mba").textContent = `${data.mba.functions.length} hàm`;
@@ -328,14 +364,15 @@
           <td><code>${esc(f.function)}</code></td>
           <td><code>${esc(f.loop_start)}</code></td>
           <td><code>${esc(f.branch_addr)}</code></td>
+          <td><code>${esc((f.xref_targets || []).join(", ") || "—")}</code></td>
         </tr>`).join("");
       document.getElementById("str-tables").innerHTML = `
         <h4 style="margin:8px 0 4px;">Phân vùng dữ liệu</h4>
         <table><thead><tr><th>Section</th><th>Kích thước</th><th>Entropy TB</th><th>Max Entropy (64B)</th></tr></thead>
         <tbody>${secRows || '<tr><td colspan="4" class="empty">Không có section dữ liệu</td></tr>'}</tbody></table>
-        <h4 style="margin:16px 0 4px;">Hàm chứa Loop-XOR giải mã chuỗi (${data.string.functions.length})</h4>
-        <table><thead><tr><th>Hàm</th><th>Địa chỉ đầu vòng lặp</th><th>Lệnh nhảy ngược</th></tr></thead>
-        <tbody>${xorRows || '<tr><td colspan="3" class="empty">Không phát hiện hàm Loop-XOR</td></tr>'}</tbody></table>
+        <h4 style="margin:16px 0 4px;">Hàm Loop-XOR có XREF tới vùng Entropy > 5.5 (${data.string.functions.length} / ${loopXorTotal} Loop-XOR)</h4>
+        <table><thead><tr><th>Hàm</th><th>Đầu vòng lặp</th><th>Nhảy ngược</th><th>XREF dữ liệu Entropy cao</th></tr></thead>
+        <tbody>${xorRows || '<tr><td colspan="4" class="empty">Không phát hiện hàm Loop-XOR có XREF tới dữ liệu entropy cao</td></tr>'}</tbody></table>
       `;
 
       // Tab 2: MBA
@@ -470,6 +507,130 @@
       } catch (e) {
         out.innerHTML = `<span style="color:var(--red);">Lỗi: ${esc(e.message)}</span>`;
       }
+    });
+
+    let apkBatchResults = {};
+
+    function statusBadgeHtml(det) {
+      if (!det) return '<span class="badge badge-clean">—</span>';
+      const cls = det.status === "CONFIRMED" ? "badge-confirmed" :
+                  det.status === "SUSPICIOUS" ? "badge-suspicious" : "badge-clean";
+      const suffix = det.count !== undefined ? ` (${det.count})` : "";
+      return `<span class="badge ${cls}">${esc(det.status)}${suffix}</span>`;
+    }
+
+    function renderApkBatch(data) {
+      apkBatchResults = data.results || {};
+      const wrap = document.getElementById("apk-results-wrap");
+      const entries = Object.entries(apkBatchResults);
+
+      const rows = entries.map(([name, item]) => {
+        if (item.error) {
+          return `
+            <tr>
+              <td><code>${esc(name)}</code></td>
+              <td colspan="3" style="color:#fca5a5;">Lỗi: ${esc(item.error)}</td>
+              <td>—</td>
+            </tr>`;
+        }
+        const detailBtn = item.raw && item.raw.meta
+          ? `<button class="btn apk-inspect-btn" data-so="${esc(name)}" style="padding:4px 9px; font-size:0.78rem;">Xem chi tiết</button>`
+          : `<span style="color:var(--muted); font-size:0.8rem;">${esc(item.engine)}</span>`;
+        return `
+          <tr>
+            <td><code>${esc(name)}</code></td>
+            <td>${statusBadgeHtml(item.string_encryption)}</td>
+            <td>${statusBadgeHtml(item.mba)}</td>
+            <td>${statusBadgeHtml(item.cff)}</td>
+            <td>${detailBtn}</td>
+          </tr>`;
+      }).join("");
+
+      const skippedHtml = (data.skipped && data.skipped.length)
+        ? `<div style="margin-top:8px; font-size:0.83rem; color:var(--muted);">
+             Đã bỏ qua theo whitelist (${data.skipped.length}): ${data.skipped.map(x => `<code>${esc(x)}</code>`).join(", ")}
+           </div>`
+        : "";
+      const noteHtml = data.note
+        ? `<div style="margin-top:6px; font-size:0.84rem; color:var(--yellow);">${esc(data.note)}</div>`
+        : "";
+
+      wrap.style.display = "block";
+      wrap.innerHTML = `
+        <div style="font-size:0.86rem; color:var(--muted); margin-bottom:6px;">
+          Kết quả theo file cho <strong>${esc(data.input)}</strong>
+          (Engine: <code>${esc(data.engine)}</code> • Đã quét: <strong>${data.total_scanned}</strong> file)
+        </div>
+        <table>
+          <thead><tr><th>Tên file .so</th><th>String Encryption</th><th>MBA</th><th>CFF</th><th>Chi tiết</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="5" class="empty">Không có file .so nào được quét</td></tr>'}</tbody>
+        </table>
+        ${skippedHtml}
+        ${noteHtml}
+      `;
+
+      wrap.querySelectorAll(".apk-inspect-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const item = apkBatchResults[btn.dataset.so];
+          if (item && item.raw && item.raw.meta) {
+            renderResult(item.raw);
+          }
+        });
+      });
+
+      // Tự động nạp chi tiết file đầu tiên có kết quả Fast Mode lên các tab phía dưới
+      const firstFast = entries.find(([, v]) => v && v.raw && v.raw.meta);
+      if (firstFast) renderResult(firstFast[1].raw);
+    }
+
+    async function runApkOrProjectScan(formData, triggerBtn) {
+      const statusEl = document.getElementById("apk-status");
+      const wrap = document.getElementById("apk-results-wrap");
+      showError("");
+      wrap.style.display = "none";
+      statusEl.style.display = "block";
+      const mode = document.getElementById("apk-mode").value;
+      statusEl.textContent = mode === "ghidra"
+        ? "Đang trích xuất & chạy Ghidra Headless (có thể mất 30s - vài phút)..."
+        : "Đang trích xuất & phân tích các file .so arm64-v8a...";
+      triggerBtn.disabled = true;
+
+      try {
+        const res = await fetch("/scan-apk", { method: "POST", body: formData });
+        const data = await res.json();
+        if (!res.ok || data.error) {
+          showError(data.error || "Quét APK/Project thất bại.");
+          statusEl.style.display = "none";
+          return;
+        }
+        statusEl.style.display = "none";
+        renderApkBatch(data);
+      } catch (e) {
+        statusEl.style.display = "none";
+        showError("Lỗi kết nối khi quét APK/Project: " + e.message);
+      } finally {
+        triggerBtn.disabled = false;
+      }
+    }
+
+    document.getElementById("btn-scan-apk").addEventListener("click", () => {
+      const f = document.getElementById("apk-input").files[0];
+      if (!f) return showError("Vui lòng chọn một file .apk trước.");
+      const form = new FormData();
+      form.append("file", f);
+      form.append("mode", document.getElementById("apk-mode").value);
+      form.append("use_whitelist", document.getElementById("apk-whitelist").checked ? "true" : "false");
+      runApkOrProjectScan(form, document.getElementById("btn-scan-apk"));
+    });
+
+    document.getElementById("btn-scan-dir").addEventListener("click", () => {
+      const dir = document.getElementById("project-dir-input").value.trim();
+      if (!dir) return showError("Vui lòng nhập đường dẫn thư mục project Android.");
+      const form = new FormData();
+      form.append("project_dir", dir);
+      form.append("mode", document.getElementById("apk-mode").value);
+      form.append("use_whitelist", document.getElementById("apk-whitelist").checked ? "true" : "false");
+      runApkOrProjectScan(form, document.getElementById("btn-scan-dir"));
     });
 
     // Tự động quét file đầu tiên khi mở trang

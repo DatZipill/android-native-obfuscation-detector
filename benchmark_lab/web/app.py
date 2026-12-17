@@ -9,16 +9,24 @@ import asyncio
 import errno
 import os
 import sys
+import tempfile
 
 from aiohttp import web
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+SCRIPTS_DIR = os.path.abspath(os.path.join(BASE_DIR, "..", "scripts"))
+for _p in (BASE_DIR, SCRIPTS_DIR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import scan_orchestrator
 from scanner import run_z3_verification, scan_elf_bytes
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 TEMPLATES_DIR = os.path.join(BASE_DIR, "templates")
 BENCHMARK_OUTPUT_DIR = os.path.abspath(os.path.join(BASE_DIR, "..", "output"))
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # Giới hạn 20 MB cho file .so upload
+MAX_APK_BYTES = 100 * 1024 * 1024    # Giới hạn 100 MB cho file .apk upload
 
 jinja_env = Environment(
     loader=FileSystemLoader(TEMPLATES_DIR),
@@ -94,6 +102,79 @@ async def handle_scan(request: web.Request) -> web.Response:
         return web.json_response({"error": f"Lỗi khi phân tích: {exc}"}, status=500)
 
 
+async def handle_scan_apk(request: web.Request) -> web.Response:
+    """Quét toàn bộ .so arm64-v8a từ file .apk upload hoặc thư mục Android project."""
+    tmp_apk_path = None
+    try:
+        mode = "fast"
+        use_whitelist = True
+        project_dir = ""
+
+        if request.content_type == "application/json":
+            body = await request.json()
+            project_dir = (body.get("project_dir") or "").strip()
+            mode = body.get("mode", "fast")
+            use_whitelist = bool(body.get("use_whitelist", True))
+        else:
+            reader = await request.multipart()
+            while True:
+                field = await reader.next()
+                if field is None:
+                    break
+                if field.name == "mode":
+                    mode = (await field.text()).strip() or "fast"
+                elif field.name == "use_whitelist":
+                    val = (await field.text()).strip().lower()
+                    use_whitelist = val not in ("false", "0", "no", "off")
+                elif field.name == "project_dir":
+                    project_dir = (await field.text()).strip()
+                elif field.name == "file" and field.filename:
+                    fname = os.path.basename(field.filename)
+                    if not fname.lower().endswith(".apk"):
+                        return web.json_response({"error": "Vui lòng chọn đúng file định dạng .apk."}, status=400)
+                    total = 0
+                    with tempfile.NamedTemporaryFile(suffix=".apk", delete=False) as tf:
+                        tmp_apk_path = tf.name
+                        while True:
+                            chunk = await field.read_chunk(65536)
+                            if not chunk:
+                                break
+                            total += len(chunk)
+                            if total > MAX_APK_BYTES:
+                                return web.json_response({"error": "File APK vượt quá giới hạn 100 MB."}, status=413)
+                            tf.write(chunk)
+
+        if tmp_apk_path:
+            result = await asyncio.to_thread(
+                scan_orchestrator.scan, tmp_apk_path, mode=mode, use_whitelist=use_whitelist
+            )
+            if "error" not in result:
+                result["input"] = fname
+        elif project_dir:
+            is_local = request.remote in ("127.0.0.1", "::1", None)
+            allow_local = is_local or os.environ.get("ALLOW_LOCAL_SCAN") == "1"
+            if not allow_local:
+                return web.json_response(
+                    {"error": "Quét thư mục cục bộ chỉ được phép khi chạy từ localhost hoặc bật ALLOW_LOCAL_SCAN=1."},
+                    status=403,
+                )
+            result = await asyncio.to_thread(
+                scan_orchestrator.scan, project_dir, mode=mode, use_whitelist=use_whitelist
+            )
+        else:
+            return web.json_response({"error": "Thiếu file .apk upload hoặc đường dẫn thư mục project."}, status=400)
+
+        if "error" in result:
+            return web.json_response(result, status=400)
+        return web.json_response(result)
+
+    except Exception as exc:
+        return web.json_response({"error": f"Lỗi khi quét APK/Project: {exc}"}, status=500)
+    finally:
+        if tmp_apk_path and os.path.exists(tmp_apk_path):
+            os.remove(tmp_apk_path)
+
+
 async def handle_verify_z3(request: web.Request) -> web.Response:
     """Chạy kiểm chứng Z3 trên bộ MBA O-MVLL (Tuần 6)."""
     try:
@@ -108,10 +189,11 @@ async def handle_health(request: web.Request) -> web.Response:
 
 
 def create_app() -> web.Application:
-    app = web.Application(client_max_size=MAX_UPLOAD_BYTES + 1024 * 1024)
+    app = web.Application(client_max_size=MAX_APK_BYTES + 2 * 1024 * 1024)
     app.router.add_get("/", handle_index)
     app.router.add_get("/api/benchmarks", handle_benchmarks)
     app.router.add_post("/api/scan", handle_scan)
+    app.router.add_post("/scan-apk", handle_scan_apk)
     app.router.add_post("/api/verify-z3", handle_verify_z3)
     app.router.add_get("/api/health", handle_health)
     return app

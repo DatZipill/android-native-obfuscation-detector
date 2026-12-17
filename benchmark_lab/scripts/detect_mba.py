@@ -4,14 +4,10 @@
 from ghidra.program.model.block import BasicBlockModel
 from ghidra.util.task import TaskMonitor
 
-# Tập mnemonic các lệnh Logic / Bitwise / Shift (ARM64 + x86/x64)
+# Tập mnemonic các lệnh Logic / Bitwise / Shift (ARM64)
 LOGIC_MNEMONICS = {
-    # ARM64 bitwise & logic
     "and", "ands", "orr", "orn", "eor", "eon", "bic", "bics", "mvn", "tst",
-    # ARM64 shift & rotate
     "lsl", "lsr", "asr", "ror",
-    # x86/x64 tương đương (để script chạy đa kiến trúc)
-    "or", "xor", "not", "test", "shl", "shr", "sal", "sar", "rol",
 }
 
 # Ngưỡng phát hiện MBA trên 1 Basic Block:
