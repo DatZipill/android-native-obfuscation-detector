@@ -12,6 +12,7 @@ benchmark_lab/reports/scan_*.json
 # Python & môi trường ảo
 __pycache__/
 *.py[cod]
+.pytest_cache/
 .venv/
 venv/
 .DS_Store

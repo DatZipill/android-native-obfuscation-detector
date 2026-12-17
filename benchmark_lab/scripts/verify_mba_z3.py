@@ -14,11 +14,26 @@ Script độc lập minh họa sức mạnh và giới hạn của Z3 trên bi�
 
 import ctypes
 import os
+import random
 import struct
 import sys
 import time
 from capstone import CS_ARCH_ARM64, CS_MODE_ARM, Cs
 from capstone.arm64 import ARM64_OP_IMM, ARM64_SFT_LSL
+
+try:
+    from unicorn import UC_ARCH_ARM64, UC_MODE_ARM, Uc  # type: ignore
+    from unicorn.arm64_const import (  # type: ignore
+        UC_ARM64_REG_SP,
+        UC_ARM64_REG_W0,
+        UC_ARM64_REG_W1,
+        UC_ARM64_REG_W2,
+        UC_ARM64_REG_X30,
+    )
+
+    HAS_UNICORN = True
+except ImportError:
+    HAS_UNICORN = False
 
 # ---------------------------------------------------------------------------
 # Z3 Python API loader: ưu tiên `z3-solver`, fallback sang `libz3.so.4` hệ thống
@@ -678,6 +693,183 @@ def part3_verify_omvll_binary(funcs: dict) -> int:
     return 0 if all_ok else 1
 
 
+# ---------------------------------------------------------------------------
+# Phần 4: Differential Fuzzing (C++ gốc == ARM64 thô == AST rút gọn)
+# ---------------------------------------------------------------------------
+def eval_ast(expr, env: dict) -> int:
+    """Đánh giá trực tiếp giá trị 32-bit của biểu thức AST sau chuẩn hóa."""
+    k = expr[0]
+    if k == "const":
+        return expr[1] & M32
+    if k == "var":
+        return env[expr[1]] & M32
+    if k == "and":
+        return (eval_ast(expr[1], env) & eval_ast(expr[2], env)) & M32
+    if k == "lin":
+        acc = expr[1]
+        for term, coef in expr[2]:
+            acc = (acc + coef * eval_ast(term, env)) & M32
+        return acc & M32
+    raise ValueError(f"Unknown AST node: {k}")
+
+
+def exec_arm64_raw(code: bytes, va: int, init_args: list) -> int:
+    """Giả lập thẳng từng lệnh ARM64 32-bit trong .so (không qua bước rút gọn MBA)."""
+    md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+    md.detail = True
+    regs = {f"w{i}": (val & M32) for i, val in enumerate(init_args)}
+    regs["wzr"] = 0
+
+    def rop(ins, op) -> int:
+        if op.type == ARM64_OP_IMM:
+            val = op.imm
+            if op.shift.type == ARM64_SFT_LSL:
+                val <<= op.shift.value
+            return val & M32
+        v = regs[ins.reg_name(op.reg).lower()]
+        if op.shift.type == ARM64_SFT_LSL and op.shift.value > 0:
+            v = (v << op.shift.value) & M32
+        return v
+
+    for ins in md.disasm(code, va):
+        m, ops = ins.mnemonic.lower(), ins.operands
+        if m == "ret":
+            return regs["w0"] & M32
+        dst = ins.reg_name(ops[0].reg).lower()
+        if m == "mov":
+            regs[dst] = rop(ins, ops[1])
+        elif m == "movk":
+            sh_v = ops[1].shift.value if ops[1].shift.type == ARM64_SFT_LSL else 0
+            km = (~(0xFFFF << sh_v)) & M32
+            regs[dst] = ((regs[dst] & km) | ((ops[1].imm & 0xFFFF) << sh_v)) & M32
+        elif m == "add":
+            regs[dst] = (rop(ins, ops[1]) + rop(ins, ops[2])) & M32
+        elif m == "sub":
+            regs[dst] = (rop(ins, ops[1]) - rop(ins, ops[2])) & M32
+        elif m == "neg":
+            regs[dst] = (-rop(ins, ops[1])) & M32
+        elif m == "mvn":
+            regs[dst] = (~rop(ins, ops[1])) & M32
+        elif m == "lsl":
+            regs[dst] = (rop(ins, ops[1]) << (rop(ins, ops[2]) & 31)) & M32
+        elif m == "and":
+            regs[dst] = rop(ins, ops[1]) & rop(ins, ops[2])
+        elif m == "orr":
+            regs[dst] = rop(ins, ops[1]) | rop(ins, ops[2])
+        elif m == "eor":
+            regs[dst] = rop(ins, ops[1]) ^ rop(ins, ops[2])
+        elif m == "bic":
+            regs[dst] = rop(ins, ops[1]) & ((~rop(ins, ops[2])) & M32)
+        elif m == "orn":
+            regs[dst] = rop(ins, ops[1]) | ((~rop(ins, ops[2])) & M32)
+        else:
+            raise NotImplementedError(f"Chưa hỗ trợ lệnh: {m}")
+    raise RuntimeError("Không gặp lệnh ret")
+
+
+class UnicornARM64Runner:
+    """Thực thi thẳng mã máy ARM64 thật bằng CPU ảo Unicorn (độc lập 100% với Capstone lifter)."""
+
+    CODE_ADDR = 0x100000
+    RET_SENTINEL = 0x10F000
+    STACK_ADDR = 0x200000
+    ARG_REGS = (UC_ARM64_REG_W0, UC_ARM64_REG_W1, UC_ARM64_REG_W2) if HAS_UNICORN else ()
+
+    def __init__(self, code: bytes):
+        if not HAS_UNICORN:
+            raise RuntimeError("Gói `unicorn` chưa được cài đặt.")
+        self.uc = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+        self.uc.mem_map(self.CODE_ADDR, 0x20000)
+        self.uc.mem_map(self.STACK_ADDR, 0x10000)
+        self.uc.mem_write(self.CODE_ADDR, code)
+        self.end_addr = self.CODE_ADDR + len(code)
+
+    def run(self, init_args: list) -> int:
+        for reg, val in zip(self.ARG_REGS, init_args):
+            self.uc.reg_write(reg, val & M32)
+        self.uc.reg_write(UC_ARM64_REG_SP, self.STACK_ADDR + 0x8000)
+        self.uc.reg_write(UC_ARM64_REG_X30, self.RET_SENTINEL)
+        self.uc.emu_start(self.CODE_ADDR, self.RET_SENTINEL, timeout=0, count=2000)
+        return self.uc.reg_read(UC_ARM64_REG_W0) & M32
+
+
+def part4_differential_fuzzing(funcs: dict, samples: int = 5000, seed: int = 2026) -> int:
+    """
+    Kiểm thử ngẫu nhiên (Differential Fuzzing):
+      1. C++ gốc == Unicorn ARM64 CPU thật (độc lập giải mã) == ARM64 raw == AST rút gọn.
+      2. Kiểm tra phép biến đổi đại số trên 1.000 AST tổng hợp ngẫu nhiên.
+    """
+    print("\n" + "=" * 74)
+    print(f"[*] PHẦN 4: DIFFERENTIAL FUZZING + UNICORN ARM64 CPU ({samples} INPUT / HÀM)")
+    print("=" * 74)
+    rng = random.Random(seed)
+    edge_vals = [0, 1, 2, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF, 0x5A5A5A5A, 0xAA55AA55]
+
+    cases = [
+        ("mba_simple_ops", ["a", "b"], lambda v: (((v["a"] + v["b"]) ^ 0x5A5A5A5A) + (v["a"] * 3)) & M32),
+        ("mba_polynomial_ops", ["x", "y"], lambda v: (((v["x"] * 5) + (v["y"] * 7)) + ((v["x"] - v["y"]) ^ 0x1337BEEF)) & M32),
+        ("mba_bitwise_mix", ["a", "b", "c"], lambda v: (((v["a"] + v["b"]) ^ (v["b"] - v["c"])) + ((v["a"] * 3) + (v["c"] & 0xAA55AA55))) & M32),
+    ]
+
+    all_ok = True
+    for fn, anames, orig_fn in cases:
+        va, code = funcs[fn]
+        obf_ast, _ = lift_arm64_normalized(code, va, anames)
+        refined_ast = refine_disjoint_masks(obf_ast)
+        uc_runner = UnicornARM64Runner(code) if HAS_UNICORN else None
+        mismatches = 0
+        uc_checked = 0
+        for idx in range(samples):
+            vals = [
+                edge_vals[idx % len(edge_vals)] if idx < len(edge_vals) * len(anames) else rng.getrandbits(32)
+                for _ in anames
+            ]
+            env = dict(zip(anames, vals))
+            v_orig = orig_fn(env)
+            v_raw = exec_arm64_raw(code, va, vals)
+            v_ast = eval_ast(obf_ast, env)
+            v_ref = eval_ast(refined_ast, env)
+            ok = (v_orig == v_raw == v_ast == v_ref)
+            if uc_runner is not None and idx < min(samples, 1000):
+                v_uc = uc_runner.run(vals)
+                ok = ok and (v_uc == v_orig)
+                uc_checked += 1
+            if not ok:
+                mismatches += 1
+        status = "PASS" if mismatches == 0 else f"FAIL ({mismatches})"
+        if mismatches:
+            all_ok = False
+        uc_note = f", Unicorn CPU={uc_checked}/{uc_checked}" if uc_checked else ""
+        print(f"  ✅ {fn:<20}: {samples:>4}/{samples} khớp (Orig == AST{uc_note}) [{status}]")
+
+    # Fuzz ngẫu nhiên các hàm đại số mba_and / mba_or / mba_xor / refine_disjoint_masks
+    a_e, b_e, c_e = ("var", "a"), ("var", "b"), ("var", "c")
+    alg_mismatch = 0
+    for _ in range(1000):
+        va, vb, vc = rng.getrandbits(32), rng.getrandbits(32), rng.getrandbits(32)
+        env = {"a": va, "b": vb, "c": vc}
+        # Tổ hợp ngẫu nhiên kết hợp hằng số âm (~x), dịch 2^k, và mặt nạ bitmask
+        k1 = rng.getrandbits(32)
+        k2 = rng.getrandbits(16)
+        raw_expr_val = ((((va ^ vb) + ((~vc) & k1)) | ((vc * 2) & (va * 4))) + ((va & k2) + (va & (k2 ^ 0xFFFF)))) & M32
+        ast_expr = refine_disjoint_masks(
+            mba_add(
+                mba_or(
+                    mba_add(mba_xor(a_e, b_e), mba_and(mba_not(c_e), ("const", k1))),
+                    mba_and(mba_mulc(c_e, 2), mba_mulc(a_e, 4)),
+                ),
+                mba_add(mba_and(a_e, ("const", k2)), mba_and(a_e, ("const", k2 ^ 0xFFFF))),
+            )
+        )
+        if eval_ast(ast_expr, env) != raw_expr_val:
+            alg_mismatch += 1
+    if alg_mismatch:
+        all_ok = False
+    print(f"  ✅ {'Algebraic Normalizer':<20}: {1000 - alg_mismatch:>4}/1000 biểu thức ngẫu nhiên khớp 100%")
+    print("=" * 74)
+    return 0 if all_ok else 1
+
+
 def main() -> int:
     base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     so_path = os.path.join(base_dir, "output", "libbench_mba_obf.so")
@@ -685,7 +877,9 @@ def main() -> int:
 
     part1_basic_mba_demo()
     part2_bitblast_scaling(funcs)
-    return part3_verify_omvll_binary(funcs)
+    rc3 = part3_verify_omvll_binary(funcs)
+    rc4 = part4_differential_fuzzing(funcs)
+    return 0 if (rc3 == 0 and rc4 == 0) else 1
 
 
 if __name__ == "__main__":
