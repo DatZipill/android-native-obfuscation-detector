@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
-eval_heldout.py - Đánh giá bộ 3 Detector trên tập kiểm thử độc lập (Held-out)
-KHÔNG thay đổi bất kỳ ngưỡng nào từ bản gốc.
+eval_heldout.py - Đánh giá bộ 3 Detector trên Tập Kiểm thử Vòng 1 (Validation Round 1)
+(Đã dùng tập này để phát hiện và nâng cấp CFF lên Dominator Tree + String XREF).
 """
 
+import math
 import os
 import sys
 
@@ -33,6 +34,18 @@ MBA_POS = {"hm_linear_affine", "hm_hash_step", "hm_crc_like_mix", "hm_loop_accum
 CFF_POS = {"hc_nested_validation", "hc_protocol_parser", "hc_binary_search", "hc_matrix_filter", "hc_tiny_gcd"}
 
 
+def wilson_ci_95(k: int, n: int) -> tuple[float, float]:
+    """Khoảng tin cậy Wilson 95% (trả về % [lo, hi]) phù hợp cho cỡ mẫu nhỏ."""
+    if n <= 0:
+        return 0.0, 0.0
+    z = 1.959964
+    p = k / n
+    denom = 1.0 + (z * z) / n
+    center = (p + (z * z) / (2.0 * n)) / denom
+    half = (z * math.sqrt((p * (1.0 - p)) / n + (z * z) / (4.0 * n * n))) / denom
+    return round(max(0.0, center - half) * 100.0, 1), round(min(1.0, center + half) * 100.0, 1)
+
+
 def calc_prf(tp: int, fp: int, fn: int) -> tuple:
     prec = tp / (tp + fp) if (tp + fp) else 0.0
     rec = tp / (tp + fn) if (tp + fn) else 0.0
@@ -42,9 +55,9 @@ def calc_prf(tp: int, fp: int, fn: int) -> tuple:
 
 def main():
     print("=" * 78)
-    print("[*] ĐÁNH GIÁ TẬP HELD-OUT ĐỘC LẬP (GIỮ NGUYÊN 100% NGƯỠNG GỐC)")
+    print("[*] ĐÁNH GIÁ TẬP KIỂM THỬ VÒNG 1 (VALIDATION ROUND 1 — 8 files, 18 hàm)")
     print(
-        f"[*] Ngưỡng: STR(Ent>{scanner.ENTROPY_THRESHOLD} & Loop-XOR) | "
+        f"[*] Ngưỡng: STR(Ent>{scanner.ENTROPY_THRESHOLD} & Loop-XOR + XREF) | "
         f"MBA(>={scanner.MBA_MIN_BLOCK_INSNS} insns & >={int(scanner.MBA_LOGIC_RATIO*100)}%) | "
         f"CFF(>={scanner.CFF_MIN_FUNC_BLOCKS} blks, back_edges>={scanner.CFF_MIN_BACK_EDGES}, dom>={int(scanner.CFF_MIN_DOM_RATIO*100)}%)"
     )
@@ -90,12 +103,15 @@ def main():
     print("-" * 78)
     total_correct = sum(v["tp"] + v["tn"] for v in stats.values())
     total_judgments = sum(v["tp"] + v["fp"] + v["tn"] + v["fn"] for v in stats.values())
-    print(f"[*] Tổng độ chính xác mức file (8 files x 3 detectors): {total_correct}/{total_judgments} ({total_correct/total_judgments*100:.1f}%)")
+    lo, hi = wilson_ci_95(total_correct, total_judgments)
+    print(f"[*] Tổng độ chính xác mức file (8 files x 3 detectors): {total_correct}/{total_judgments} ({total_correct/total_judgments*100:.1f}%, 95% CI: [{lo}%, {hi}%])")
     for k, label in (("str", "String Encryption"), ("mba", "MBA"), ("cff", "CFF")):
         v = stats[k]
         p, r, f1 = calc_prf(v["tp"], v["fp"], v["fn"])
-        acc = (v["tp"] + v["tn"]) / 8 * 100
-        print(f"    - {label:<18}: Acc={acc:5.1f}% | TP={v['tp']} FP={v['fp']} TN={v['tn']} FN={v['fn']} | P={p:.1f}% R={r:.1f}% F1={f1:.1f}%")
+        acc_n = v["tp"] + v["tn"]
+        acc = acc_n / 8 * 100
+        alo, ahi = wilson_ci_95(acc_n, 8)
+        print(f"    - {label:<18}: Acc={acc:5.1f}% [{alo}-{ahi}%] | TP={v['tp']} FP={v['fp']} TN={v['tn']} FN={v['fn']} | P={p:.1f}% R={r:.1f}% F1={f1:.1f}%")
 
     # 2. Function-level evaluation trên 7 file (clean + single-pass + hard_clean)
     print("\n" + "=" * 78)
