@@ -1,11 +1,13 @@
-# Báo cáo Đánh giá trên Tập Kiểm thử Độc lập (Held-out Benchmark)
+# Báo cáo Tập Kiểm thử Vòng 1 (Validation Round 1 — 18 hàm mới)
 
-**Mục tiêu:** Kiểm tra khả năng tổng quát hóa của bộ 3 Detector trên **18 hàm C++ hoàn toàn mới** (đa dạng phong cách lập trình và bổ sung các ca code sạch dễ gây nhầm lẫn), giữ nguyên **100% ngưỡng gốc** từ Tuần 2–5 (`Entropy > 5.5 + Loop-XOR`, `MBA >= 15 lệnh & >= 25% logic`, `CFF >= 10 blocks & in-degree >= 6`).  
+> **Lưu ý phương pháp luận (Cập nhật trung thực):** Tập dữ liệu này ban đầu được tạo để làm tập kiểm thử độc lập sau Tuần 5. Tuy nhiên, do kết quả ban đầu bộc lộ ca báo nhầm `hc_protocol_parser` ở CFF và hàm `hs_buffer_checksum` ở String Encryption, tập này **đã được dùng làm tập kiểm chứng vòng 1 (Validation Set)** để thúc đẩy nâng cấp CFF sang **Dominator Tree + Back-edge** và bổ sung **kiểm tra XREF** cho String Encryption. Do đó, khả năng tổng quát hóa thực sự (không chạm vào ngưỡng hay thuật toán sau khi đo) được đánh giá tách biệt ở **Tập Độc lập Vòng 2 (`output_v2_blind/`)**.
+
+**Mục tiêu ban đầu:** Kiểm tra bộ 3 Detector trên **18 hàm C++ hoàn toàn mới** (đa dạng phong cách + code sạch dễ gây nhầm lẫn), khóa nguyên ngưỡng của Tuần 2–5 khi đo vòng 1, sau đó ghi nhận cả kết quả **Trước nâng cấp** (`CFF in-degree >= 6`, `String chưa XREF`) lẫn **Sau nâng cấp** (`CFF Dominator + Back-edge >= 4 & Dom >= 80%`, `String + XREF`).  
 **Script build & đánh giá:** `benchmark_lab/build_heldout.sh`, `benchmark_lab/scripts/eval_heldout.py`.
 
 ---
 
-## 1. Thiết kế tập Held-out (18 hàm mới, 8 file `.so`)
+## 1. Thiết kế Tập Kiểm thử Vòng 1 (18 hàm mới, 8 file `.so`)
 
 | File nguồn | Số hàm | Phong cách kiểm thử |
 | :--- | :---: | :--- |
@@ -18,75 +20,50 @@ Từ 4 file nguồn trên biên dịch thành **8 file `.so`** trong `benchmark_
 
 ---
 
-## 2. Kết quả đo lường (Không chỉnh sửa ngưỡng)
+## 2. Kết quả đối chiếu Trước vs Sau nâng cấp (8 files × 3 detectors = 24 lượt)
 
-### 2.1. Tổng hợp mức File (8 files × 3 detectors = 24 phán quyết)
+### 2.1. Bảng kết quả từng file (Trạng thái cuối sau nâng cấp CFF & String XREF)
 
-| File `.so` | String Enc | MBA | CFF | Đánh giá |
+| File `.so` | String Enc (Trước → Sau XREF) | MBA | CFF (Trước `in-deg>=6` → Sau `Dominator`) | Kết luận cuối |
 | :--- | :---: | :---: | :---: | :---: |
-| `libheldout_string_clean.so` | `SUSPICIOUS` (1) | `CLEAN` (0) | `CLEAN` (0) | ✅ Không FP mức CONFIRMED |
-| `libheldout_string_obf.so` | 🚨 `CONFIRMED` (5) | `CLEAN` (0) | `CLEAN` (0) | ✅ Đúng |
-| `libheldout_mba_clean.so` | `CLEAN` (0) | `CLEAN` (0) | `CLEAN` (0) | ✅ Đúng |
-| `libheldout_mba_obf.so` | `CLEAN` (0) | 🚨 `CONFIRMED` (5) | `CLEAN` (0) | ✅ Đúng |
-| `libheldout_cff_clean.so` | `SUSPICIOUS` (1) | `CLEAN` (0) | 🚨 `CONFIRMED` (1) | ❌ **FP ở CFF** (`hc_protocol_parser`) |
-| `libheldout_cff_obf.so` | `SUSPICIOUS` (1) | `CLEAN` (0) | 🚨 `CONFIRMED` (4) | ✅ Đúng |
-| `libheldout_hard_clean.so` | `SUSPICIOUS` (1) | 🚨 `CONFIRMED` (1) | `CLEAN` (0) | ❌ **FP ở MBA** (`hc_clean_tea_rounds`) |
-| `libheldout_all_obf.so` | 🚨 `CONFIRMED` (4) | 🚨 `CONFIRMED` (13) | 🚨 `CONFIRMED` (7) | ✅ Bắt đủ cả 3 lớp chồng nhau |
+| `libheldout_string_clean.so` | `SUSPICIOUS(1)` → `SUSPICIOUS(0)` | `CLEAN(0)` | `CLEAN(0)` → `CLEAN(0)` | ✅ Đúng |
+| `libheldout_string_obf.so` | `CONFIRMED(5)` → `CONFIRMED(3)` *(0 FP hàm)* | `CLEAN(0)` | `CLEAN(0)` → `CLEAN(0)` | ✅ Đúng |
+| `libheldout_mba_clean.so` | `CLEAN(0)` → `CLEAN(0)` | `CLEAN(0)` | `CLEAN(0)` → `CLEAN(0)` | ✅ Đúng |
+| `libheldout_mba_obf.so` | `CLEAN(0)` → `CLEAN(0)` | `CONFIRMED(5)` | `CLEAN(0)` → `CLEAN(0)` | ✅ Đúng |
+| `libheldout_cff_clean.so` | `SUSPICIOUS(1)` → `SUSPICIOUS(0)` | `CLEAN(0)` | ❌ `CONFIRMED(1)` → ✅ `CLEAN(0)` | ✅ Sửa xong FP CFF |
+| `libheldout_cff_obf.so` | `SUSPICIOUS(1)` → `SUSPICIOUS(0)` | `CLEAN(0)` | `CONFIRMED(4)` → `CONFIRMED(4)` | ✅ Đúng |
+| `libheldout_hard_clean.so` | `SUSPICIOUS(1)` → `SUSPICIOUS(0)` | ❌ `CONFIRMED(1)` | `CLEAN(0)` → `CLEAN(0)` | ❌ **FP ở MBA** (`hc_clean_tea_rounds`) |
+| `libheldout_all_obf.so` | `CONFIRMED(4)` → `CONFIRMED(3)` | `CONFIRMED(13)` | `CONFIRMED(7)` → `CONFIRMED(7)` | ✅ Đúng |
 
-### 2.2. Chỉ số định lượng mức File & mức Hàm
+### 2.2. Chỉ số định lượng mức File & mức Hàm (Trạng thái cuối trên Vòng 1)
 
-| Detector | Accuracy (File) | Precision (File) | Recall (File) | Mức hàm (Single-pass + Hard Clean) |
-| :--- | :---: | :---: | :---: | :--- |
-| **String Encryption** | **100.0% (8/8)** | **100.0%** | **100.0%** | **4/4** hàm chuỗi (+1 hàm checksum `ldrb+eor` cùng file) |
-| **MBA** | **87.5% (7/8)** | 66.7% | **100.0%** | TP=**5/5**, FP=1 (`hc_clean_tea_rounds`) — P=83.3%, R=100.0%, F1=90.9% |
-| **CFF** | **87.5% (7/8)** | 66.7% | **100.0%** | TP=**4/5** (sót `hc_tiny_gcd`), FP=1 (`hc_protocol_parser`) — P=80.0%, R=80.0%, F1=80.0% |
-| **Tổng hệ thống** | **91.7% (22/24)** | — | — | Giảm từ 100% (tập thiết kế) xuống 91.7% trên tập độc lập khó hơn |
+| Detector | Accuracy File (Trước → Sau) | Mức File cuối (P / R / F1) | Mức hàm cuối (Single-pass + Clean đối chứng) |
+| :--- | :---: | :---: | :--- |
+| **String Encryption (+ XREF)** | `100%` → **`100% (8/8)`** | **P=100%, R=100%, F1=100%** | TP=**3/4** (miss `hs_short_token` do `-O2` unroll NEON thẳng, không có vòng lặp), **FP=0** (XREF đã loại bỏ `hs_buffer_checksum`) |
+| **MBA** | `87.5%` → **`87.5% (7/8)`** | P=66.7%, R=100%, F1=80.0% | TP=**5/5**, FP=1 (`hc_clean_tea_rounds`: 33/116 = 28.4%) — **P=83.3%, R=100.0%, F1=90.9%** |
+| **CFF (Dominator + Back-edge)** | `87.5%` → **`100% (8/8)`** | **P=100%, R=100%, F1=100%** | TP=**4/5** (sót `hc_tiny_gcd`), **FP=0** (đã loại `hc_protocol_parser`) — **P=100.0%, R=80.0%, F1=88.9%** |
+| **Tổng hệ thống** | `91.7% (22/24)` → **`95.8% (23/24)`** | — | — |
 
 ---
 
-## 3. Phân tích 4 phát hiện quan trọng từ tập Held-out
+## 3. Phân tích 4 phát hiện quan trọng từ Tập Vòng 1
 
-1. **Tác dụng thực sự của thiết kế 2 tín hiệu ở String Encryption:**
-   Các vòng lặp byte+XOR hợp pháp (`hc_clean_xor_stream`, `hs_buffer_checksum`, `hc_protocol_parser`) đều kích hoạt tín hiệu Loop-XOR, nhưng đều bị chặn ở mức `SUSPICIOUS` (0% False Positive `CONFIRMED`) nhờ ngưỡng Entropy `> 5.5`. Tuy nhiên, trên bản chồng 3 lớp `libheldout_all_obf.so`, hàm chuỗi ngắn `hs_short_token` bị CFF làm phân mảnh vòng lặp nên tín hiệu Loop-XOR bỏ sót hàm này (còn 3/4 hàm chuỗi).
+1. **Tác dụng thực sự của XREF & Entropy ở String Encryption:**
+   - Khi sửa luôn lỗi giải mã đích nhảy thuận `tbnz`/`tbz` (vốn đọc nhầm bit-index `0` thành backward jump trên `hs_short_token`) và bổ sung kiểm tra **XREF từ hàm Loop-XOR tới vùng dữ liệu Entropy > 5.5**, toàn bộ các hàm XOR hợp pháp (`hc_clean_xor_stream`, `hs_buffer_checksum` trong chính `libheldout_string_obf.so`, `hc_protocol_parser`) đều bị loại khỏi danh sách `functions` (**0 FP mức hàm**).
+   - Giới hạn trung thực được ghi nhận: hàm chuỗi siêu ngắn `< 16B` (`hs_short_token`) sau khi Clang `-O2` tối ưu thành lệnh SIMD thẳng (`ldr q1` + `eor v0.8b`) không tạo vòng lặp, nên detector dựa trên *Loop-XOR* có Recall mức hàm `3/4` trên file này (mức file vẫn `CONFIRMED` vì có 3 hàm chuỗi khác).
 2. **False Positive của MBA trên mã hóa TEA sạch (`hc_clean_tea_rounds`):**
-   Khi biên dịch `-O2`, vòng lặp 8 vòng TEA được unroll thành 1 basic block 116 lệnh chứa 33 phép dịch bit/XOR (`28.4% >= 25%`). Điều này chứng minh trực tiếp hạn chế của thống kê lệnh thuần túy và lý do cần tầng kiểm chứng ngữ nghĩa (như Z3 ở Tuần 6) để phân biệt mã hóa hợp pháp với MBA.
-3. **False Positive của CFF trên vòng lặp kết hợp `switch` (`hc_protocol_parser` sạch):**
-   Vòng `while` bọc `switch` 5 case khiến mọi nhánh quay lại header `while`, tạo ra `in-degree = 6` trên 18 blocks — chạm đúng biên ngưỡng `>= 6`. Trong khi đó, bản CFF thật của O-MVLL đạt `in-degree = 13–14` (`libheldout_cff_obf.so`).
+   Khi biên dịch `-O2`, vòng lặp 8 vòng TEA được unroll thành 1 basic block 116 lệnh chứa 33 phép dịch bit/XOR (`28.4% >= 25%`). Điều này cho thấy thống kê tỷ lệ lệnh không tách biệt được mã bitwise mật mã hợp pháp với MBA nhân tạo.
+3. **Nâng cấp CFF từ `in-degree >= 6` lên Dominator Tree + Back-edge:**
+   - Vòng `while` bọc `switch` 5 case (`hc_protocol_parser` sạch) tạo `in-degree = 6`, gây FP với heuristic cũ.
+   - Sau nâng cấp **Iterative Dominator Tree + Back-edge (`>= 4`) + Dom Subtree (`>= 80%`)**: bản sạch chỉ có `back_edges = 1, dom = 77.8%` (`CLEAN`), còn bản CFF O-MVLL có `back_edges = 12, dom = 97.8%` (`CONFIRMED`). Độ chính xác mức file của CFF tăng từ `87.5%` → `100%` trên tập này *(tuy nhiên vì quy tắc được sửa dựa trên kết quả tập này, con số thực chứng độc lập phải xem ở Tập Vòng 2)*.
 4. **False Negative lặp lại trên hàm quá nhỏ (`hc_tiny_gcd`):**
-   Giống `cff_collatz_stepper` ở tập gốc, hàm `hc_tiny_gcd` sau CFF chỉ có 6 blocks, `in-degree = 2` nên không vượt ngưỡng `>= 10` blocks.
+   Tương tự `cff_collatz_stepper` ở tập gốc, hàm `hc_tiny_gcd` sau CFF chỉ có `6` blocks, `1 back-edge` nên không vượt ngưỡng `>= 10 blocks`.
 
 ---
 
-## 4. Kết quả sau khi nâng cấp CFF Detector lên Dominator Tree + Back-edge
+## 4. Giới hạn phương pháp luận & Kiểm chứng tiếp theo
 
-Áp dụng thuật toán **Iterative Dominator Tree + Back-edge (`>= 4`) + Dom Subtree (`>= 80%`)** để khắc phục ca báo nhầm #3 mà vẫn giữ nguyên ngưỡng của String Encryption và MBA:
-
-| Chỉ số Held-out | Trước (chỉ đếm `in-degree >= 6`) | Sau (**Dominator + Back-edge**) |
-| :--- | :---: | :---: |
-| **CFF — Độ chính xác mức File (8 files)** | 87.5% (7/8, 1 FP) | **100.0% (8/8, 0 FP)** |
-| **CFF — Precision / Recall / F1 mức Hàm** | P=80.0%, R=80.0%, F1=80.0% | **P=100.0%, R=80.0%, F1=88.9%** |
-| **Ca `hc_protocol_parser` (Clean)** | ❌ Báo nhầm (`in-degree = 6`) | ✅ **CLEAN** (`back_edges = 1`, `dom = 77.8%`) |
-| **Ca `hc_protocol_parser` (CFF Obf)** | ✅ `in-degree = 13` | ✅ **CONFIRMED** (`back_edges = 12`, `dom = 97.8%`) |
-| **Tổng độ chính xác mức file (24 lượt)** | 91.7% (22/24) | **95.8% (23/24)** |
-
----
-
-## 5. Đối chiếu Tập hiệu chỉnh gốc vs Tập Held-out (Tránh overfitting)
-
-| Detector | Tập hiệu chỉnh gốc (6 files, 9 hàm) | Tập Held-out cuối cùng (8 files, 18 hàm mới) |
-| :--- | :--- | :--- |
-| **String Encryption** | File: P=100%, R=100% \| Hàm: P=100%, R=100% | File: P=100%, R=100% \| Hàm chuỗi: 4/4 (100% Recall; 1 hàm checksum `ldrb+eor` cùng file) |
-| **MBA** | File: P=100%, R=100% \| Hàm: P=100%, R=100% | File: P=66.7%, R=100%, F1=80.0% \| Hàm: **P=83.3%, R=100%, F1=90.9%** (1 FP: TEA) |
-| **CFF (Dominator)** | File: P=100%, R=100% \| Hàm: P=100%, R=66.7%, F1=80.0% | File: **P=100%, R=100%, F1=100%** \| Hàm: **P=100%, R=80.0%, F1=88.9%** (0 FP, 1 FN: `hc_tiny_gcd`) |
-
----
-
-## 6. Giới hạn đánh giá & Hướng mở rộng
-
-1. **Cỡ mẫu còn nhỏ (tổng 27 hàm trên 14 file `.so`):**
-   Với 9 hàm thiết kế gốc và 18 hàm Held-out, sai lệch trên 1 file hoặc 1 hàm đã làm biến động chỉ số tới ~5%–12.5%. Do đó các số liệu `%` trên đây đóng vai trò kiểm chứng khái niệm (*proof-of-concept*) trong điều kiện có kiểm soát, chưa đủ cỡ mẫu thống kê để khẳng định độ chính xác đại diện cho toàn bộ ứng dụng Android thực tế.
-2. **Ngưỡng đang gắn với đặc trưng của O-MVLL:**
-   Toàn bộ ngưỡng (`Entropy > 5.5`, `MBA: total_insns >= 15 & logic_ratio >= 25%`, `CFF: blocks >= 10, back_edges >= 4, dom >= 80%`) mới chỉ được đo trên một obfuscator duy nhất là **O-MVLL v1.11.1** (`StringEncOptLocal`, `ArithmeticOpt(3)`, `ControlFlowFlatteningOpt(True)`). Khi chuyển sang obfuscator khác (như Hikari, Tigress, hoặc công cụ thương mại) hay mức làm rối khác (ví dụ `ArithmeticOpt(1)`, `StringEncOptGlobal`), các ngưỡng cố định này có thể không giữ nguyên hiệu lực và cần hiệu chỉnh lại.
-3. **Hướng mở rộng cho hàm nhỏ (`hc_tiny_gcd`, `cff_collatz_stepper`) & Lọc MBA không cần mã nguồn gốc:**
-   - Ngưỡng cố định `blocks >= 10` tất yếu sẽ bỏ sót các hàm nhỏ ít nhánh bị làm phẳng CFF. Một hướng cải tiến tiềm năng là **áp dụng ngưỡng thích ứng theo kích thước hàm kết hợp tín hiệu hành vi biến trạng thái** (như phát hiện cụm nạp hằng 32-bit ngẫu nhiên và cập nhật state bằng `eor` trước nhánh nhảy về Dispatcher), vì chỉ dựa vào tỷ lệ `%` CFG thuần túy vẫn khó tách hàm CFF siêu nhỏ khỏi vòng `while` đơn.
-   - Tích hợp tầng rút gọn biểu thức MBA + Z3 để tự kiểm chứng xem một hàm nghi ngờ (như TEA sạch) có rút gọn mạnh được không mà không cần biết trước C++ gốc.
+1. **Cỡ mẫu còn nhỏ và cùng cấu hình build (`-O2`):** Việc dùng cùng một người viết mã nguồn test và chỉ dùng `-O2` dễ khiến ngưỡng trông tốt hơn thực tế khi đổi mức tối ưu compiler.
+2. **Giải pháp đã triển khai ngay:**
+   - Tạo **Tập Độc lập Vòng 2 (`output_v2_blind/`)** với 17 hàm hoàn toàn mới (parser FSM, CRC32, TLV, Feistel, RLE) và **Ma trận đa cấu hình build (`output_matrix/`: `-O0/-O1/-O3`, `ArithmeticOpt(1,2)`)** trong báo cáo `benchmark_lab/reports/v2_blind_and_cross_engine_report.md`.
+   - Đối chiếu trực tiếp PyGhidra Headless (`run_all_detectors.py`) vs `scanner.py` (Capstone) qua `compare_ghidra_vs_scanner.py`.
