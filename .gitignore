@@ -16,3 +16,6 @@ __pycache__/
 .venv/
 venv/
 .DS_Store
+
+#Slide
+Slide/hust_powerpoint_template_part01.pptx
