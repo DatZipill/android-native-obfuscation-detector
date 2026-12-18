@@ -151,7 +151,8 @@ async def handle_scan_apk(request: web.Request) -> web.Response:
             if "error" not in result:
                 result["input"] = fname
         elif project_dir:
-            is_local = request.remote in ("127.0.0.1", "::1", None)
+            is_proxied = bool(request.headers.get("CF-Connecting-IP") or request.headers.get("X-Forwarded-For"))
+            is_local = (request.remote in ("127.0.0.1", "::1", None)) and not is_proxied
             allow_local = is_local or os.environ.get("ALLOW_LOCAL_SCAN") == "1"
             if not allow_local:
                 return web.json_response(

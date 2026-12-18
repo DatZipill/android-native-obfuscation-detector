@@ -67,4 +67,11 @@ def test_web_app_scan_preset_endpoint():
             assert data_scan["string"]["status"] == "CONFIRMED"
             assert data_scan["string"]["xref_signal"] is True
 
+            r_proxied = await client.post(
+                "/scan-apk",
+                json={"project_dir": "/tmp"},
+                headers={"CF-Connecting-IP": "1.2.3.4"},
+            )
+            assert r_proxied.status == 403
+
     asyncio.run(_run())
